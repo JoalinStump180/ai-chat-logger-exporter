@@ -2396,6 +2396,7 @@ function seek(q) {
     // Gap expansion is different: keep it for the browser session and let the
     // stable NID boundary keys decide whether an expansion applies to a gap
     // in this query. Explicit per-message choices also survive query changes.
+    //alert('lastUnfoldQuery !== null && isNewQuery');
     chatUnfoldModes.clear();
     olderHistoryNidsCache.clear();
     olderHistoryNidSetCache.clear();
@@ -2853,6 +2854,9 @@ document.addEventListener("click", function (e) {
     if (open) placeMenu(menu, dots);
     return;
   }
+  
+  // like/edit/delete handler
+  
   const editBtn = e.target.closest(".ptt-edit");
   if (editBtn) {
     e.preventDefault();
@@ -2920,6 +2924,8 @@ document.addEventListener("click", function (e) {
     };
     return;
   }
+  
+  //like/unlike handler
   const likeBtn = e.target.closest(".ptt-like, .ptt-unlike");
   if (likeBtn) {
     const more = likeBtn.closest(".ptt-more");
@@ -2962,6 +2968,8 @@ prependActionRecordToNonEmptyPane(actionEntry);
     });
     return;
   }
+  
+    //delete handler
   if (e.target.closest(".ptt-del")) {
     const more = e.target.closest(".ptt-more");
     const dotsBtn = more && more.querySelector(".ptt-dots");
@@ -2971,7 +2979,7 @@ prependActionRecordToNonEmptyPane(actionEntry);
     if (rk.indexOf("recycle:") === 0) return;
     chrome.runtime.sendMessage({ type: "recycle-node", recordKey: rk, kind: dotsBtn.dataset.kind }, function () {
       void chrome.runtime.lastError;
-      loadLazy();
+      //loadLazy();
     });
     return;
   }
@@ -4638,9 +4646,17 @@ if (1) document.querySelector(".side").addEventListener("click", function (e) {
   
   
   // --- ADD THIS LINE TO RE-SYNC HITS AND NAVIGATION STATE ON BAG SWITCH ---
-seek($("q").value);
+//seek($("q").value);
+if (filter === "actions") {
+    showActionPane();
+    return;
+  }
 
+  hideActionPane();
+  applyBagFilter();
   
+  
+  //seek("");
   
   // Bag click only: hide other chat bars + details, reveal own. No seek, no rebuild.
   const titleBody = $("titleView");
@@ -5840,7 +5856,7 @@ let actionDbPromise = null;
 let actionRecords = [];
 let actionFiltered = [];
 let actionCursor = -1;
-let actionNodeFormat = "$action\\n$timestamp\\n$itemtext\\n\  \n$convTitle\\n$convURL";
+let actionNodeFormat = "$action $timestamp:\\n$itemts $itemtext\\n\  \n$convTitle $convURL";
 
 function openActionDb() {
   if (actionDbPromise) return actionDbPromise;
@@ -5915,7 +5931,7 @@ function parseActionFormat() {
   }
 }
 
-function formatActionNode(rec) {
+function formatActionNode2(rec) {
   const hit = findByNid(rec.nid);
   const itemText = (hit && hit.node && hit.node.text) || "";
   const session = rec.convKey ? (rows.concat(recycleChats || []).find(function (r) { return String(r.convKey) === String(rec.convKey); }) || null) : null;
@@ -5937,6 +5953,39 @@ function formatActionNode(rec) {
   return out;
 }
 
+
+function formatActionNode(rec) {
+  const hit = findByNid(rec.nid);
+  const itemText = (hit && hit.node && hit.node.text) || "";
+  const itemTs = hit && hit.node && Number(hit.node.ts) ? fmtTs(hit.node.ts) : "";
+  const session = rec.convKey
+    ? (sessionForConversationKey(rec.convKey) || null)
+    : null;
+  const convTitle = (session && session.title) || "";
+  const convURL = (session && (session.url || session.conversationId)) || "";
+  const convTs0 = session && Number(session.createdAt) ? fmtTs(session.createdAt) : "";
+  const updatedRaw = session ? (session.updatedAt || rowTs(session)) : 0;
+  const convTs1 = Number(updatedRaw) ? fmtTs(updatedRaw) : "";
+
+  const map = {
+    action: rec.action_type || "",
+    timestamp: fmtTs(rec.ts),
+    itemtext: itemText,
+    itemts: itemTs,
+    convtitle: convTitle,
+    convurl: convURL,
+    convts0: convTs0,
+    convts1: convTs1
+  };
+  let out = actionNodeFormat;
+  out = out.replace(/\\n/g, "\n");
+  out = out.replace(/\$(\w+)/gi, function (_, key) {
+    const k = key.toLowerCase();
+    return map[k] != null ? String(map[k]) : "";
+  });
+  return out;
+}
+ 
 function actionInRange(ts) {
   const from = parseBound($("actionFrom") && $("actionFrom").value, false);
   const to = parseBound($("actionTo") && $("actionTo").value, true);

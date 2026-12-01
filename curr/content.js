@@ -139,7 +139,7 @@ document.addEventListener("focus", (e) => {
 document.addEventListener("input", (e) => {
   const el = e.target;
   if (isEditable(el) && isVisible(el)) {
-  console.log( 'in input , (isEditable(el) && isVisible(el)) give true '  );
+  //console.log( 'in input , (isEditable(el) && isVisible(el)) give true '  );
     lastActiveComposer = el;
     //lastComposerText = getText(el);   // also update text
   }
@@ -148,7 +148,7 @@ document.addEventListener("input", (e) => {
 document.addEventListener("focusin", (e) => {
   const el = e.target;
   if (isEditable(el) && isVisible(el)) {
-  console.log( 'in focusin , (isEditable(el) && isVisible(el)) give true '  );
+  //console.log( 'in focusin , (isEditable(el) && isVisible(el)) give true '  );
     lastActiveComposer = el;
      //lastComposerText = getText(el);  
   }
@@ -316,7 +316,7 @@ function ancestorTermMatches_new(el, rawTerm) {
           ? target
           : findComposer();
           
-          console.log("bldiv", whiteAncestorTerms, "chain", chain(el));
+          //console.log("chat logger content.js chain bldiv", whiteAncestorTerms, "chain", chain(el));
           
                 const text = getText(el);
           if (document.activeElement === lastActiveComposer)    if (text==="haha"||text==="") alert ('  3RD ENTER:test for text is empty or haha     ');
@@ -339,16 +339,14 @@ function ancestorTermMatches_new(el, rawTerm) {
         const u = new URL(location.href);
         const convId = getConversationId();
         //alert ( "content.js:   "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
-        console.log ( "content.js:  enterpath "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
+        //console.log ( "content.js:  enterpath "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
      
         u.hash = "";
         
-        console.log( "calling logask() in enter path, text is : "    + text+'     logask enter',"enter");
+        //console.log( "calling logask() in enter path, text is : "    + text+'     logask enter',"enter");
         if (1) logAsk(text+'     logask enter',"enter");
-        console.log( `ORG enter path will be:   platform ${hit.id}  conversationId: ${convId||u.pathname},  
-                  url: ${u.origin + u.pathname + u.search},
-           text: DD${text}DD`
-        );
+        //jcxn
+        console.log( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
         
         
         
@@ -371,7 +369,7 @@ function ancestorTermMatches_new(el, rawTerm) {
       //add click listener for 3rd party site of  mouse click there .
     //document.addEventListener("mousedown",   async (e) => {   ---if i use "mouse-down"  herer it will intercept the click event , 
     document.addEventListener("click",   async (e) => {
-  console.log("[DEBUG] document click handler fired");
+  //console.log("[DEBUG] document click handler fired");
   //var isSend = getSendButton();
   
   
@@ -665,43 +663,76 @@ if (flags.flag2) {
     return { title: data.title || document.title, url: "https://chatgpt.com/c/" + id, turns };
   }
 
+  // Registry of manual-sync fetching ways. Sync UI can ask for the list and pick one.
+  const FETCHERS = {
+    grok: {
+      label: "Grok (listGrokSessions / fetchGrokTurns)",
+      list: listGrokSessions,
+      fetch: fetchGrokTurns
+    },
+    chatgpt: {
+      label: "ChatGPT (listChatGPTSessions / fetchChatGPTTurns)",
+      list: listChatGPTSessions,
+      fetch: async function (id, token) {
+        if (!token) {
+          const sess = await fetch("https://chatgpt.com/api/auth/session", { credentials: "include", headers: { accept: "application/json" } }).then((r) => r.json());
+          token = sess && sess.accessToken;
+        }
+        return fetchChatGPTTurns(id, token);
+      }
+    }
+  };
+
+  function resolveFetcher(requested) {
+    if (requested && FETCHERS[requested]) return requested;
+    // fallback: auto-detect from current platform or URL
+    if (FETCHERS[platform]) return platform;
+    const href = (location.href || "").toLowerCase();
+    if (href.includes("grok") && FETCHERS.grok) return "grok";
+    if ((href.includes("chatgpt") || href.includes("openai.com")) && FETCHERS.chatgpt) return "chatgpt";
+    return null;
+  }
+
   chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
     if (!msg || !msg.type) return;
+
+    if (msg.type === "get-fetchers") {
+      const list = Object.keys(FETCHERS).map(function (id) {
+        return { id: id, label: FETCHERS[id].label || id };
+      });
+      const suggested = resolveFetcher(null);
+      sendResponse({ ok: true, fetchers: list, suggested: suggested, platform: platform });
+      return true;
+    }
+
     if (msg.type === "list-sessions") {
       (async () => {
         const to = msg.to || 10;
-        if (platform === "grok") {
-          const rows = await listGrokSessions(to);
-          sendResponse({ ok: true, platform, rows, account: detectAccount() });
+        const fid = resolveFetcher(msg.fetcher);
+        const f = fid && FETCHERS[fid];
+        if (!f || !f.list) {
+          sendResponse({ ok: false, error: "no list fetcher for " + (msg.fetcher || platform || "unknown") });
           return;
         }
-        if (platform === "chatgpt") {
-          const { token, out } = await listChatGPTSessions(to);
-          sendResponse({ ok: true, platform, rows: out, token, account: detectAccount() });
-          return;
-        }
-        sendResponse({ ok: false, error: "manual sync list not implemented for " + platform });
+        const result = await f.list(to);
+        // listChatGPTSessions returns { token, out }; others return the array directly
+        const rows = Array.isArray(result) ? result : (result && result.out) || [];
+        const token = (result && result.token) || "";
+        sendResponse({ ok: true, platform: fid, rows: rows, token: token, account: detectAccount() });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
+
     if (msg.type === "fetch-session") {
       (async () => {
-        if (platform === "grok") {
-          const pack = await fetchGrokTurns(msg.id);
-          sendResponse({ ok: true, platform, ...pack });
+        const fid = resolveFetcher(msg.fetcher);
+        const f = fid && FETCHERS[fid];
+        if (!f || !f.fetch) {
+          sendResponse({ ok: false, error: "no fetch fetcher for " + (msg.fetcher || platform || "unknown") });
           return;
         }
-        if (platform === "chatgpt") {
-          let token = msg.token;
-          if (!token) {
-            const sess = await fetch("https://chatgpt.com/api/auth/session", { credentials: "include", headers: { accept: "application/json" } }).then((r) => r.json());
-            token = sess && sess.accessToken;
-          }
-          const pack = await fetchChatGPTTurns(msg.id, token);
-          sendResponse({ ok: true, platform, ...pack });
-          return;
-        }
-        sendResponse({ ok: false, error: "fetch-session not implemented for " + platform });
+        const pack = await f.fetch(msg.id, msg.token);
+        sendResponse({ ok: true, platform: fid, ...pack });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
@@ -1401,7 +1432,7 @@ function getConversationId_lastpart() {
   // logAsk (called only from Enter and Send)
   // --------------------------------------------------
   function logAsk(text, source) {
-    console.log ("in logAsk() entrance"  )
+    //console.log ("in logAsk() entrance"  )
     text = normalizeAsk(text);
     if (!text) return;
     const now = Date.now();

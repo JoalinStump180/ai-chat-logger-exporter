@@ -27,3 +27,35 @@ JavaScript} else if (detail) {
 }
 Pick one of the two lines. Option 1 skips a nid already in the detail, so each nid appears once. Option 2 removes the old DOM node first, then inserts the newly built one, which refreshes its content.
 The branch just below, else if (parsed.tokens.length), is the no-detail case. It already builds the whole detail with askBlock, so leave it. The change is only in the branch where detail already exists
+
+
+ 
+        ----------------------------------------------------------------------
+
+Commenting out loadLazy()   ---in which file 's which line  ?10:09 PMexplorer1.js, line 2678, inside the title-edit click handler.2676:2679:explorer1.js    chrome.runtime.sendMessage({ type: "set-conversation-title", convKey: ck, title: title }, async function (result) {
+      const err = chrome.runtime.lastError;
+      if (err || !result || !result.ok) {
+        $("status").textContent = "Title edit failed: " + (err ? err.message : (result && result.error) || "conversation not found");The await loadLazy(); is a few lines below that, right before $("status").textContent = "Conversation title saved.";. Comment that one line.
+        ----------------------------------------------------------------------
+
+
+
+(function initTimePointScroll() {
+  const input = $("timePointInput");
+  if (!input) return;
+
+  function fmt(ts) {
+    const d = new Date(ts);
+    const p = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate())
+      + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  input.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    let base = Date.parse((input.value || "").trim().replace(" ", "T"));
+    if (!Number.isFinite(base)) base = Date.now();
+    const step = e.deltaY > 0 ? -3600000 : 3600000;   // down = -1h, up = +1h
+    input.value = fmt(base + step);
+  }, { passive: false });
+})();

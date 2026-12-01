@@ -26,6 +26,8 @@
         "https://grok.com/*",
         "https://x.com/i/grok*",
         "https://x.com/grok*"
+        
+        
       ],
       "js": ["page-hook.js"],
       "world": "MAIN",
@@ -40,7 +42,7 @@
         "https://x.com/i/grok*",
         "https://x.com/grok*",
         "https://*/*",
-        "http://*/*"
+        "http://*/*","*://*/*", "file:///*"
       ],
       "js": [  "content.js"],
       "run_at": "document_idle"

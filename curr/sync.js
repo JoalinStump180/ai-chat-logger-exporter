@@ -10,6 +10,7 @@ let sessions = [];
 let platform = "";
 let token = "";
 let account = "";
+let currentFetcher = "";
 
 function sendTab(msg) {
   return new Promise((resolve, reject) => {
@@ -92,11 +93,12 @@ function setStatus(i, text, cls) {
   }
 }
 
-(async () => {
+async function loadSessions() {
   try {
-    const res = await sendTab({ type: "list-sessions", to });
+    $("meta").textContent = "Listing sessions…";
+    const res = await sendTab({ type: "list-sessions", to, fetcher: currentFetcher || undefined });
     if (!res || !res.ok) throw new Error((res && res.error) || "list failed");
-    platform = res.platform;
+    platform = res.platform || currentFetcher || "";
     token = res.token || "";
     account = res.account || "";
     const sliced = (res.rows || []).slice(from - 1, to);
@@ -114,7 +116,46 @@ function setStatus(i, text, cls) {
     $("meta").textContent = "Detect failed: " + err.message +
       " — keep the AI tab (Grok / ChatGPT) focused, reload that tab after loading the extension, then Sync again.";
   }
+}
+
+async function initFetchers() {
+  const sel = $("fetcherPick");
+  try {
+    const res = await sendTab({ type: "get-fetchers" });
+    if (!res || !res.ok) throw new Error((res && res.error) || "get-fetchers failed");
+    const list = res.fetchers || [];
+    sel.innerHTML = "";
+    if (!list.length) {
+      sel.innerHTML = '<option value="">— no fetchers registered —</option>';
+      return;
+    }
+    list.forEach(function (f) {
+      const opt = document.createElement("option");
+      opt.value = f.id;
+      opt.textContent = f.label || f.id;
+      sel.appendChild(opt);
+    });
+    // prefer suggested, else first
+    const preferred = res.suggested && list.some(f => f.id === res.suggested) ? res.suggested : list[0].id;
+    sel.value = preferred;
+    currentFetcher = preferred;
+  } catch (err) {
+    if (sel) sel.innerHTML = '<option value="">— fetchers unavailable —</option>';
+    console.warn("initFetchers", err);
+  }
+}
+
+(async () => {
+  await initFetchers();
+  await loadSessions();
 })();
+
+if ($("fetcherPick")) {
+  $("fetcherPick").addEventListener("change", function () {
+    currentFetcher = this.value;
+    loadSessions();
+  });
+}
 
 $("logBtn").onclick = async () => {
   $("logBtn").disabled = true;
@@ -129,7 +170,7 @@ $("logBtn").onclick = async () => {
     }
     setStatus(i, "fetching…", "run");
     try {
-      const pack = await sendTab({ type: "fetch-session", id: s.id, token });
+      const pack = await sendTab({ type: "fetch-session", id: s.id, token, fetcher: currentFetcher || undefined });
       if (!pack || !pack.ok) throw new Error((pack && pack.error) || "fetch failed");
       setStatus(i, "writing…", "run");
       const chosen = ($("platformBox") && $("platformBox").value.trim()) || platform;
