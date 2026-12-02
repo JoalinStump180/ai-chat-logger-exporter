@@ -1456,6 +1456,8 @@ function rowHtml(r) {
     '<button class="chat-unfold-existing" data-ck="' + esc(r.convKey) + '" type="button" title="Show items already created for this chat">ue</button>' +
     '<button class="chat-unfold-fav" data-ck="' + esc(r.convKey) + '" type="button" title="Unfold liked items in this chat">uf</button>' +
     '<button class="chat-unfold-range" data-ck="' + esc(r.convKey) + '" type="button" title="Unfold a range of items (e.g. 9:18,-17:-8)">ur</button>' +
+    '<button class="chat-manual-onmsg" data-ck="' + esc(r.convKey) + '" type="button" title="Manually add an onMsg item">MO</button>' +
+    '<button class="chat-clear-dom" data-ck="' + esc(r.convKey) + '" type="button" title="Clear this chat\'s rendered DOM only">CL</button>' +
     '<button class="chat-fold" data-ck="' + esc(r.convKey) + '" type="button" title="Hide this chat\'s items">Fold</button>';
   const detail = (tokens.length || forceAll || forceAllActive) && show
     ? '<tr class="cmt-row" data-ck="' + esc(r.convKey) + '"><td colspan="6">' + askBlock(r, all, tokens) + "</td></tr>"
@@ -2854,9 +2856,6 @@ document.addEventListener("click", function (e) {
     if (open) placeMenu(menu, dots);
     return;
   }
-  
-  // like/edit/delete handler
-  
   const editBtn = e.target.closest(".ptt-edit");
   if (editBtn) {
     e.preventDefault();
@@ -2924,8 +2923,6 @@ document.addEventListener("click", function (e) {
     };
     return;
   }
-  
-  //like/unlike handler
   const likeBtn = e.target.closest(".ptt-like, .ptt-unlike");
   if (likeBtn) {
     const more = likeBtn.closest(".ptt-more");
@@ -2968,8 +2965,6 @@ prependActionRecordToNonEmptyPane(actionEntry);
     });
     return;
   }
-  
-    //delete handler
   if (e.target.closest(".ptt-del")) {
     const more = e.target.closest(".ptt-more");
     const dotsBtn = more && more.querySelector(".ptt-dots");
@@ -2977,9 +2972,14 @@ prependActionRecordToNonEmptyPane(actionEntry);
     if (!dotsBtn) return;
     const rk = dotsBtn.dataset.rk || "";
     if (rk.indexOf("recycle:") === 0) return;
-    chrome.runtime.sendMessage({ type: "recycle-node", recordKey: rk, kind: dotsBtn.dataset.kind }, function () {
+    const nid = dotsBtn.dataset.nid || "";
+    const kind = dotsBtn.dataset.kind || "ask";
+    // Immediate local removal from asksByConv / recycleAsks and DOM
+    removeAskFromMemory(rk, kind, nid);
+    removeItemDom(nid);
+    chrome.runtime.sendMessage({ type: "recycle-node", recordKey: rk, kind: kind }, function () {
       void chrome.runtime.lastError;
-      //loadLazy();
+      // no full reload; memory + DOM already updated
     });
     return;
   }
@@ -3026,7 +3026,70 @@ prependActionRecordToNonEmptyPane(actionEntry);
     selectItemByNid(itemRow.dataset.nid, false);
     return;
   }
-  const unfoldAllBtn = e.target.closest(".chat-unfold-all");
+  
+function removeAskFromMemory(recordKey, kind, nid) {
+  const maps = [asksByConv, recycleAsks];
+  for (const map of maps) {
+    for (const [ck, list] of map) {
+      if (!Array.isArray(list)) continue;
+      if (kind === "answer") {
+        for (const ask of list) {
+          if (Array.isArray(ask.answers)) {
+            const before = ask.answers.length;
+            ask.answers = ask.answers.filter(function (a) {
+              return a.recordKey !== recordKey && (answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)) !== nid;
+            });
+            if (ask.answers.length !== before) map.set(ck, list);
+          }
+        }
+      } else {
+        const next = list.filter(function (a) {
+          return a.recordKey !== recordKey && (askNidPrefix(a) + "-" + (a.recordKey || a.localIndex)) !== nid;
+        });
+        if (next.length !== list.length) map.set(ck, next);
+      }
+    }
+  }
+  if (nid) {
+    searchHitNids.delete(String(nid));
+    nidToConvKey.delete(String(nid));
+  }
+}
+
+function removeItemDom(nid) {
+  if (!nid) return;
+  document.querySelectorAll('[data-nid="' + CSS.escape(String(nid)) + '"]').forEach(function (el) {
+    el.remove();
+  });
+}
+
+function clearChatDom(ck) {
+  if (!ck) return;
+  const titlePane = $("titleView");
+  if (titlePane) {
+    const detail = titlePane.querySelector('tr.cmt-row[data-ck="' + CSS.escape(String(ck)) + '"]');
+    if (detail) detail.remove();
+  }
+  const datePane = $("dateTimeView");
+  if (datePane) {
+    datePane.querySelectorAll('[data-ck="' + CSS.escape(String(ck)) + '"]').forEach(function (el) {
+      if (el.classList.contains("ptt-node") || el.classList.contains("cmt-row") || el.classList.contains("banner")) el.remove();
+    });
+  }
+  openChats.delete(String(ck));
+  chatUnfoldModes.delete(String(ck));
+}
+
+document.addEventListener("click", function (e) {
+  const btn = e.target.closest(".chat-clear-dom");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  clearChatDom(btn.dataset.ck || "");
+  $("status").textContent = "Cleared DOM for chat " + (btn.dataset.ck || "");
+});
+
+const unfoldAllBtn = e.target.closest(".chat-unfold-all");
   if (unfoldAllBtn) {
     e.preventDefault();
     e.stopPropagation();
@@ -5363,6 +5426,122 @@ if (!sideTarget) return;
 
 
 
+
+
+// ---- Manually add chat from bag context menu ----
+function parseChatUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    const host = u.hostname.toLowerCase();
+    const parts = u.pathname.split("/").filter(Boolean);
+    let platform = "";
+    let conversationId = "";
+    if (host.includes("chatgpt") || host.includes("openai.com")) {
+      platform = "chatgpt";
+      const i = parts.indexOf("c");
+      conversationId = i >= 0 && parts[i + 1] ? parts[i + 1] : (parts[parts.length - 1] || "");
+    } else if (host.includes("grok") || host.includes("x.com")) {
+      platform = "grok";
+      const i = parts.indexOf("c");
+      conversationId = i >= 0 && parts[i + 1] ? parts[i + 1] : (parts[parts.length - 1] || "");
+    } else if (host.includes("gemini") || host.includes("google.com")) {
+      platform = "gemini";
+      const i = parts.indexOf("app");
+      conversationId = i >= 0 && parts[i + 1] ? parts[i + 1] : (parts[parts.length - 1] || "");
+    } else {
+      platform = (filter && filter !== "all" && filter !== "favorites" && filter !== "recycle") ? filter : "";
+      conversationId = parts[parts.length - 1] || s;
+    }
+    if (!platform || !conversationId) return null;
+    return { platform, conversationId, url: s };
+  } catch (_) {
+    return null;
+  }
+}
+
+if ($("sideManualChat")) {
+  $("sideManualChat").addEventListener("click", async function () {
+    $("sideMenu").hidden = true;
+    const raw = prompt("Paste chat URL (e.g. https://chatgpt.com/c/....):");
+    if (!raw || !raw.trim()) return;
+    
+    
+    const bagId = (sideTarget && sideTarget.dataset.filter) || "";
+    
+    let parsed = parseChatUrl(raw);
+let platform, conversationId, title, url;
+
+if (parsed && parsed.platform && parsed.conversationId) {
+  platform = parsed.platform;
+  conversationId = parsed.conversationId;
+  title = /* optional second prompt or parsed title */ raw;
+  url = parsed.url;
+} else {
+  // fallback: bag’s platform + whole input as title
+  if (!bagId || ["all", "favorites", "recycle"].includes(bagId)) {
+    alert("Right-click a platform bag (chatgpt / grok / gemini / a custom route) first.");
+    return;
+  }
+  platform = bagId;
+  conversationId = "manual-" + Date.now();   // satisfies the non-empty / not-"pending" check
+  title = raw.trim();
+  url = "";
+}
+    try {
+      const res = await chrome.runtime.sendMessage({
+  type: "log-ask",
+  platform,
+  conversationId,
+  url,
+  title,
+  text: "",
+  ts: Date.now()
+      });
+      if (!res || res.error) throw new Error((res && res.error) || "failed");
+      $("status").textContent = "Added chat " + platform + " / " + conversationId;
+      await loadLazy();
+    } catch (err) {
+      alert("Failed to add chat: " + err.message);
+    }
+  });
+}
+
+// ---- [MO] manually add onMsg on a chat info bar ----
+document.addEventListener("click", async function (e) {
+  const btn = e.target.closest(".chat-manual-onmsg");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const ck = btn.dataset.ck;
+  if (!ck) return;
+  const text = prompt("onMsg text to add:");
+  if (!text || !text.trim()) return;
+  const sess = rows.find(function (r) { return String(r.convKey) === String(ck); });
+  if (!sess) {
+    alert("Chat not found in current list.");
+    return;
+  }
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: "log-ask",
+      platform: sess.platform,
+      conversationId: sess.conversationId,
+      url: sess.url || "",
+      title: sess.title || "",
+      text: text.trim(),
+      ts: Date.now(),
+      nonce: Date.now(),
+      source: "onMsg"
+    });
+    if (!res || res.error) throw new Error((res && res.error) || "failed");
+    $("status").textContent = "Added onMsg to " + (sess.title || ck);
+    await loadLazy();
+  } catch (err) {
+    alert("Failed to add onMsg: " + err.message);
+  }
+});
 
 $("sideDelete").addEventListener("click", function () {
   if (!sideTarget) return;
