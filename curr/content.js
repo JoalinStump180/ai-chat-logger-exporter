@@ -876,6 +876,7 @@ function getConversationId() {
 
   if (isSpecial) {
     //return part || "";
+            if (part.includes('local-chatgpt'))  return "";
             if (part.length <= 5) return "";
     return part;
   } else {

@@ -254,6 +254,12 @@
 
 
 </head>
+<script>
+document.getElementById('toggleStatusBar').addEventListener('change', function () {
+    document.getElementById('status').style.display =
+        this.checked ? '' : 'none';
+});
+</script>
 <body>
 <div class="toolbar">
 
@@ -306,6 +312,10 @@
 <div class="bar2">
 
 <div class="twrap">
+<label style="display:inline-flex;align-items:center;white-space:nowrap;">
+  <input type="checkbox" id="toggleStatusBar" checked>
+  Status
+</label>
 <label>from</label>
 <input autocomplete="off" id="fromBox" placeholder="YYYY-MM-DD" type="text"/>
 <button id="fromCal" title="calendar" type="button">cal</button>
