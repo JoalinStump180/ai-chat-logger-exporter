@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
   "use strict";
   
       let email = "";
@@ -97,6 +97,66 @@ let lastActiveComposer = null;
 
 
 let flags = { flag1: false, flag2: false, flag3: false };
+
+
+// --------------------------------------------------
+// Attachment metadata capture for Enter and Send-click paths
+// --------------------------------------------------
+// Browsers intentionally do not expose the real local filesystem path.
+// We retain only metadata that the page exposes: name, size, MIME type, etc.
+let pendingAttachmentFiles = [];
+
+function rememberAttachmentFiles(fileList, replace = false) {
+  const files = Array.from(fileList || []).filter((file) => file && typeof file.name === "string");
+  if (replace) pendingAttachmentFiles = [];
+  for (const file of files) {
+    const key = [file.name, file.size, file.lastModified, file.type].join("|");
+    if (!pendingAttachmentFiles.some((item) => item.key === key)) {
+      pendingAttachmentFiles.push({
+        key,
+        name: file.name,
+        size: Number(file.size) || 0,
+        type: file.type || "unknown",
+        lastModified: Number(file.lastModified) || 0
+      });
+    }
+  }
+}
+
+function formatAttachmentSize(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+  return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+}
+
+function takeAttachmentLogText(messageText) {
+  const files = pendingAttachmentFiles.slice();
+  pendingAttachmentFiles = [];
+  const text = String(messageText || "").trim();
+  if (!files.length) return text;
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const details = files.map((file) =>
+    `- ${file.name} | ${formatAttachmentSize(file.size)} | ${file.type}`
+  );
+  return `${text}${text ? "\n\n" : ""}[Attachments]\n${details.join("\n")}\nTotal: ${files.length} file(s) | ${formatAttachmentSize(totalBytes)}`;
+}
+
+// File-picker attachments (capture phase so the metadata is saved early).
+document.addEventListener("change", (e) => {
+  const input = e.target;
+  if (input instanceof HTMLInputElement && input.type === "file") {
+    // A file input's current FileList represents its current selection.
+    rememberAttachmentFiles(input.files, true);
+  }
+}, true);
+
+// Drag-and-drop attachments. Keep these in the same pending list as picker files.
+document.addEventListener("drop", (e) => {
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+    rememberAttachmentFiles(e.dataTransfer.files, false);
+  }
+}, true);
 
 chrome.storage.local.get(["flag1", "flag2", "flag3"], (bag) => {
   flags.flag1 = !!bag.flag1;
@@ -335,7 +395,8 @@ function ancestorTermMatches_new(el, rawTerm) {
        
        
        
-        if (!text) return;
+        if (!text && !pendingAttachmentFiles.length) return;
+        const loggedText = takeAttachmentLogText(text);
         const u = new URL(location.href);
         const convId = getConversationId();
         //alert ( "content.js:   "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
@@ -344,7 +405,7 @@ function ancestorTermMatches_new(el, rawTerm) {
         u.hash = "";
         
         //console.log( "calling logask() in enter path, text is : "    + text+'     logask enter',"enter");
-        if (1) logAsk(text+'     logask enter',"enter");
+        if (1) logAsk(loggedText+'     logask enter',"enter");
         //jcxn
         console.log( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
         
@@ -356,7 +417,7 @@ function ancestorTermMatches_new(el, rawTerm) {
           conversationId: convId||u.pathname,
           url: u.origin + u.pathname + u.search,
           title: document.title,
-          text: text+'other plat',
+          text: loggedText+'other plat',
           logAsks: true,
           ts: Date.now(),
           nonce: Date.now() + "-extra"
@@ -460,8 +521,8 @@ if (flags.flag2) {
   //logAsk(text, "send");
                   //const text = getText(el);
             if (text==="haha"||text==="") alert ('  3RD send button CLICK: test for text is empty or haha     ');
-         
-         
+         if (!text && !pendingAttachmentFiles.length) return;
+         const loggedText = takeAttachmentLogText(text);
          
           const u = new URL(location.href);
            const convId = getConversationId();
@@ -473,7 +534,7 @@ if (flags.flag2) {
           conversationId: convId||u.pathname,
           url: u.origin + u.pathname + u.search,
           title: document.title,
-          text: text+'     op click path',
+          text: loggedText+'     op click path',
           logAsks: true,
           ts: Date.now(),
           nonce: Date.now() + "-extra"
@@ -771,14 +832,31 @@ if (flags.flag2) {
 
 
 
-  if (0) window.addEventListener("message", (e) => {
-    if (e.source !== window || !e.data || e.data.source !== "ai-chat-logger") return;
-    const id = e.data.id || getConversationId() || knownId;
-    if (e.data.id && !getConversationId()) bindHeld(e.data.id, e.data.title);
-    else if (e.data.id) knownId = e.data.id;
-    if (e.data.title) syncTitle(id, e.data.title);
-    console.log ("syncTitle(id, e.data.title) called from addEventListener message (), id and e.data.title is : " , id, e.data.title);
-  });
+  if (1)  window.addEventListener("message", (e) => {
+  if (!flags.flag3) return;
+
+ //e.data.source !== "ai-chat-logger"
+  if (e.source !== window || !e.data || e.data.source !== "ai-chat-logger") return;
+
+  const id = e.data.id || getConversationId() || knownId;
+
+  if (e.data.id && !getConversationId()) bindHeld(e.data.id, e.data.title);
+  else if (e.data.id) knownId = e.data.id;
+
+  if (e.data.title) syncTitle(id, e.data.title);
+     if (0) console.log(
+    " [acl38A    ]:    from addEventListener message (),   and e.data.title,  e.data.source is : ",
+    
+    e.data.title
+  );
+  
+    console.log(
+    " [acl38B    ]:    from addEventListener message (), id and e.data.title,  e.data.source is : ",
+    id,
+    e.data.title, e.data.source
+  );
+
+});
 
     if (0) window.addEventListener("pagehide", () => {
     const id = getConversationId();
@@ -794,7 +872,7 @@ if (flags.flag2) {
     if (id && heldAsks.length) bindHeld(id);
     else if (id && id !== knownId) {
       knownId = id;
-     // syncTitle(id, document.title);
+      //syncTitle(id, document.title);
       // console.log ("syncTitle(id, document.title); called from setInterval(), id and document.title is : " , id, document.title);
       
       
