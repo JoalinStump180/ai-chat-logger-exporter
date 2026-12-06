@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple Search Drop Demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    font-family: Arial, Helvetica, sans-serif; color: #202124; background: #fff;
+  }
+  header {
+    height: 60px; display: flex; align-items: center; justify-content: flex-end;
+    gap: 22px; padding: 0 28px; font-size: 13px;
+  }
+  header a { color: #333; text-decoration: none; }
+  header a:hover { text-decoration: underline; }
+  main {
+    width: min(900px, calc(100% - 36px)); margin: 90px auto 40px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .logo {
+    margin: 0 0 32px; font-size: clamp(48px, 9vw, 76px);
+    line-height: 1; font-weight: 600; letter-spacing: -5px;
+  }
+  .logo span:nth-child(1), .logo span:nth-child(4) { color: #4285f4; }
+  .logo span:nth-child(2), .logo span:nth-child(6) { color: #ea4335; }
+  .logo span:nth-child(3) { color: #fbbc05; }
+  .logo span:nth-child(5) { color: #34a853; }
+  #searchBox {
+    width: min(650px, 100%); min-height: 56px; padding: 9px 12px 9px 18px;
+    border: 1px solid #dfe1e5; border-radius: 30px;
+    display: flex; align-items: center; gap: 12px;
+    transition: background .12s, border-color .12s, box-shadow .12s;
+  }
+  #searchBox:hover, #searchBox:focus-within {
+    border-color: transparent; box-shadow: 0 1px 6px #20212430;
+  }
+  #searchBox.drag-over {
+    border: 2px dashed #1a73e8; padding: 8px 11px 8px 17px;
+    background: #eef4ff; box-shadow: 0 1px 7px #1a73e833;
+  }
+  .search-icon { color: #9aa0a6; font-size: 19px; flex: 0 0 auto; }
+  #searchInput {
+    min-width: 0; flex: 1; border: 0; outline: 0; background: transparent;
+    color: #202124; font-size: 16px;
+  }
+  #searchInput::placeholder { color: #80868b; }
+  #sendButton {
+    flex: 0 0 auto; border: 0; border-radius: 22px; padding: 10px 19px;
+    color: white; background: #1a73e8; font-size: 14px; font-weight: 600;
+    cursor: pointer;
+  }
+  #sendButton:hover { background: #1765cc; }
+  .hint { margin: 18px 0 0; color: #70757a; font-size: 13px; text-align: center; }
+  .actions { display: flex; gap: 12px; margin-top: 28px; flex-wrap: wrap; justify-content: center; }
+  .actions button, .panel-actions button {
+    padding: 10px 16px; border: 1px solid #f8f9fa; border-radius: 4px;
+    background: #f8f9fa; color: #3c4043; font-size: 14px; cursor: pointer;
+  }
+  .actions button:hover, .panel-actions button:hover {
+    border-color: #dadce0; box-shadow: 0 1px 1px #0001;
+  }
+  #filePanel, #contentPanel {
+    display: none; width: 100%; margin-top: 24px; padding: 15px;
+    border: 1px solid #dadce0; border-radius: 12px; font-size: 13px;
+  }
+  #filePanel.visible, #contentPanel.visible { display: block; }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; margin-bottom: 12px;
+  }
+  #filePanel h2 { margin: 0; font-size: 15px; }
+  #summary { color: #5f6368; margin-top: 5px; }
+  .panel-actions { display: flex; gap: 8px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 650px; }
+  th, td {
+    padding: 9px 8px; border-top: 1px solid #f1f3f4;
+    text-align: left; vertical-align: top;
+  }
+  th { color: #5f6368; font-weight: 600; background: #fafafa; }
+  td.path { overflow-wrap: anywhere; font-family: Consolas, monospace; }
+  td.size { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+  th.size { text-align: right; }
+  td.type { color: #70757a; overflow-wrap: anywhere; }
+  td.file-actions { white-space: nowrap; width: 150px; }
+  .file-action {
+    padding: 6px 10px; margin: 0 4px 4px 0;
+    border: 1px solid #dadce0; border-radius: 5px;
+    background: white; color: #1a73e8; font-size: 12px; cursor: pointer;
+  }
+  .file-action:hover { background: #eef4ff; border-color: #1a73e8; }
+  #contentPanel { margin-top: 16px; }
+  #contentPanel .panel-head { margin-bottom: 0; }
+  #contentTitle { font-weight: 600; overflow-wrap: anywhere; }
+  #contentPreview {
+    margin: 12px 0 0; padding: 12px; background: #f8f9fa;
+    border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere;
+    overflow: auto; max-height: 500px; font-size: 12px;
+    font-family: Consolas, monospace;
+  }
+  #status { min-height: 20px; margin-top: 14px; color: #5f6368; font-size: 13px; text-align: center; }
+  #diagnostics {
+    display: none; width: 100%; margin-top: 10px; padding: 12px;
+    border: 1px solid #f1c7c7; border-radius: 8px;
+    background: #fff8f8; color: #8b2424; font-size: 12px;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    font-family: Consolas, monospace;
+  }
+  #diagnostics.visible { display: block; }
+  footer {
+    margin-top: auto; padding: 16px 28px; border-top: 1px solid #dadce0;
+    background: #f2f2f2; color: #70757a; font-size: 13px;
+  }
+  @media (max-width: 480px) {
+    main { margin-top: 65px; }
+    header { padding: 0 18px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <a href="#" onclick="return false">Gmail</a>
+  <a href="#" onclick="return false">Images</a>
+</header>
+
+<main>
+  <h1 class="logo" aria-label="Google">
+    <span>G</span><span>o</span><span>o</span><span>g</span><span>l</span><span>e</span>
+  </h1>
+
+  <div id="searchBox" aria-label="Search field and file drop target">
+    <span class="search-icon" aria-hidden="true">⌕</span>
+    <input id="searchInput" type="text" autocomplete="off"
+      placeholder="Search or drop files/folders here" aria-label="Search or drop files or folders here">
+    <button id="sendButton" type="button" aria-label="Send">Send</button>
+  </div>
+
+  <p class="hint">Type a search, or drag files and folders onto the search bar. Folders are scanned recursively.</p>
+  <div class="actions">
+    <button type="button" id="searchButton">Google Search</button>
+    <button type="button" id="luckyButton">I'm Feeling Lucky</button>
+  </div>
+
+  <section id="filePanel" aria-live="polite">
+    <div class="panel-head">
+      <div>
+        <h2>Dropped files</h2>
+        <div id="summary"></div>
+      </div>
+      <div class="panel-actions">
+        <button type="button" id="sortButton">Sort by path</button>
+        <button type="button" id="clearButton">Clear list</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Actions</th><th>Relative path</th><th>Type</th><th class="size">Size</th>
+          </tr>
+        </thead>
+        <tbody id="fileList"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="contentPanel" aria-live="polite">
+    <div class="panel-head">
+      <strong id="contentTitle">File content</strong>
+      <button type="button" id="closeContent" class="file-action">Close</button>
+    </div>
+    <pre id="contentPreview">Select Read beside a file to inspect its contents.</pre>
+  </section>
+
+  <div id="status" role="status"></div>
+  <pre id="diagnostics" aria-live="polite"></pre>
+</main>
+
+<footer>Simple local demo page · Files are read locally; nothing is uploaded by this page.</footer>
+
+<script>
+(() => {
+  "use strict";
+
+  const searchBox = document.getElementById("searchBox");
+  const searchInput = document.getElementById("searchInput");
+  const filePanel = document.getElementById("filePanel");
+  const fileList = document.getElementById("fileList");
+  const summary = document.getElementById("summary");
+  const status = document.getElementById("status");
+  const diagnostics = document.getElementById("diagnostics");
+  const contentPanel = document.getElementById("contentPanel");
+  const contentTitle = document.getElementById("contentTitle");
+  const contentPreview = document.getElementById("contentPreview");
+
+  function showDiagnostics(messages) {
+    if (!messages || !messages.length) {
+      diagnostics.textContent = "";
+      diagnostics.classList.remove("visible");
+      return;
+    }
+    diagnostics.textContent = "Scan diagnostics (" + messages.length + "):\n" +
+      messages.map((message, index) => (index + 1) + ". " + message).join("\n");
+    diagnostics.classList.add("visible");
+  }
+
+  // Each item is { file, relativePath }. File contents remain local to this page.
+  window.droppedFiles = [];
+  let sortAscending = true;
+
+  const formatSize = bytes => {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  };
+
+  function addFile(file, relativePath) {
+    const path = (relativePath || file.webkitRelativePath || file.name).replace(/^\/+/, "");
+    const duplicate = window.droppedFiles.some(item =>
+      item.relativePath === path &&
+      item.file.size === file.size &&
+      item.file.lastModified === file.lastModified
+    );
+    if (!duplicate) window.droppedFiles.push({ file, relativePath: path });
+  }
+
+  function downloadFile(file) {
+    const blobUrl = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = file.name || "download";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    // Delay revocation so the browser can begin consuming the object URL.
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  }
+
+  async function readFileForPreview(file) {
+    contentPanel.classList.add("visible");
+    contentTitle.textContent = "Reading: " + file.name;
+    contentPreview.textContent = "Reading file contents…";
+
+    try {
+      const buffer = await file.arrayBuffer();
+
+      // Show text formats as text. For binary formats, show a byte summary
+      // rather than rendering arbitrary binary bytes as garbled text.
+      const isProbablyText =
+        file.type.startsWith("text/") ||
+        /\.(txt|html?|css|js|mjs|cjs|json|xml|svg|csv|md|log|yaml|yml|ini|ts|tsx|jsx|sh|py|java|c|cpp|h|hpp|sql|bat|ps1)$/i.test(file.name);
+
+      if (isProbablyText) {
+        const text = new TextDecoder("utf-8").decode(buffer);
+        contentPreview.textContent = text || "(File is empty)";
+      } else {
+        const bytes = new Uint8Array(buffer);
+        const previewLength = Math.min(bytes.length, 256);
+        const hex = Array.from(bytes.slice(0, previewLength), byte =>
+          byte.toString(16).padStart(2, "0")
+        ).join(" ");
+
+        contentPreview.textContent =
+          "This file appears to be binary, so it is not displayed as plain text.\n\n" +
+          "Name: " + file.name + "\n" +
+          "MIME type: " + (file.type || "(unknown)") + "\n" +
+          "Size: " + formatSize(file.size) + "\n\n" +
+          "First " + previewLength + " byte(s), hexadecimal:\n" +
+          (hex || "(empty file)") +
+          (bytes.length > previewLength ? "\n\n[Preview truncated]" : "");
+      }
+
+      status.textContent =
+        "Read " + file.name + " (" + formatSize(buffer.byteLength) + ") locally.";
+    } catch (error) {
+      contentPreview.textContent =
+        "Could not read this file: " + (error?.message || String(error));
+      status.textContent = "File reading failed.";
+    }
+
+    contentPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function renderFiles() {
+    fileList.replaceChildren();
+    const files = [...window.droppedFiles].sort((a, b) =>
+      sortAscending
+        ? a.relativePath.localeCompare(b.relativePath)
+        : b.relativePath.localeCompare(a.relativePath)
+    );
+
+    let totalBytes = 0;
+    for (const item of files) {
+      const file = item.file;
+      totalBytes += file.size;
+
+      const tr = document.createElement("tr");
+
+      const actionCell = document.createElement("td");
+      actionCell.className = "file-actions";
+
+      const downloadButton = document.createElement("button");
+      downloadButton.type = "button";
+      downloadButton.className = "file-action";
+      downloadButton.textContent = "Download";
+      downloadButton.addEventListener("click", () => {
+        try {
+          downloadFile(item.file);
+          status.textContent = "Download requested for " + item.file.name + ".";
+        } catch (error) {
+          console.error("Download failed:", error);
+          status.textContent = "Download failed: " + (error?.message || String(error));
+        }
+      });
+
+      const readButton = document.createElement("button");
+      readButton.type = "button";
+      readButton.className = "file-action";
+      readButton.textContent = "Read";
+      readButton.addEventListener("click", () => readFileForPreview(item.file));
+
+      actionCell.append(downloadButton, readButton);
+
+      const pathCell = document.createElement("td");
+      pathCell.className = "path";
+      pathCell.textContent = item.relativePath;
+
+      const typeCell = document.createElement("td");
+      typeCell.className = "type";
+      typeCell.textContent = file.type || "—";
+
+      const sizeCell = document.createElement("td");
+      sizeCell.className = "size";
+      sizeCell.textContent = formatSize(file.size);
+
+      tr.append(actionCell, pathCell, typeCell, sizeCell);
+      fileList.append(tr);
+    }
+
+    summary.textContent = files.length + " file(s) · " + formatSize(totalBytes) + " total";
+    filePanel.classList.toggle("visible", files.length > 0);
+  }
+
+  // Chromium directory entries can return results in batches; keep reading until empty.
+  function readAllDirectoryEntries(directoryReader) {
+    return new Promise((resolve, reject) => {
+      const entries = [];
+      const readBatch = () => {
+        try {
+          directoryReader.readEntries(batch => {
+            if (!batch.length) return resolve(entries);
+            entries.push(...batch);
+            readBatch();
+          }, reject);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      readBatch();
+    });
+  }
+
+  // New Chromium API: traverse dropped files/directories through FileSystemHandle.
+  async function walkHandle(handle, parentPath = "") {
+    if (handle.kind === "file") {
+      try {
+        const file = await handle.getFile();
+        addFile(file, parentPath + handle.name);
+        return 1;
+      } catch (error) {
+        scanWarnings.push(parentPath + handle.name + ": " +
+          (error?.message || "could not retrieve file"));
+        return 0;
+      }
+    }
+
+    if (handle.kind === "directory") {
+      const folderPath = parentPath + handle.name + "/";
+      let count = 0;
+      try {
+        for await (const child of handle.values()) {
+          try {
+            count += await walkHandle(child, folderPath);
+          } catch (error) {
+            scanWarnings.push(folderPath + (child?.name || "(unknown entry)") +
+              ": " + (error?.message || "scan failed"));
+          }
+        }
+      } catch (error) {
+        scanWarnings.push(folderPath + ": " +
+          (error?.message || "could not enumerate directory"));
+      }
+      return count;
+    }
+    return 0;
+  }
+
+  // Legacy Chromium fallback.
+  function getEntryFile(entry) {
+    return new Promise((resolve, reject) => {
+      try {
+        entry.file(resolve, reject);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  async function walkEntry(entry, parentPath = "") {
+    if (entry.isFile) {
+      try {
+        const file = await getEntryFile(entry);
+        addFile(file, parentPath + (entry.name || file.name));
+        return 1;
+      } catch (error) {
+        scanWarnings.push(parentPath + (entry.name || "(unnamed file)") +
+          ": " + (error?.message || "could not read file"));
+        return 0;
+      }
+    }
+
+    if (entry.isDirectory) {
+      const folderPath = parentPath + (entry.name || "(unnamed folder)") + "/";
+      try {
+        const children = await readAllDirectoryEntries(entry.createReader());
+        let count = 0;
+        for (const child of children) {
+          try {
+            count += await walkEntry(child, folderPath);
+          } catch (error) {
+            scanWarnings.push(folderPath + (child.name || "(unknown entry)") +
+              ": " + (error?.message || "scan failed"));
+          }
+        }
+        return count;
+      } catch (error) {
+        scanWarnings.push(folderPath + ": " +
+          (error?.message || "could not enumerate directory"));
+        return 0;
+      }
+    }
+    return 0;
+  }
+
+  const scanWarnings = [];
+
+  async function collectDroppedFiles(dataTransfer) {
+    const before = window.droppedFiles.length;
+    const items = Array.from(dataTransfer?.items || []);
+    scanWarnings.length = 0;
+
+    // Prefer the modern File System Access API when available.
+    // Start obtaining all handles immediately inside the drop event.
+    const fileItems = items.filter(item => item.kind === "file");
+    const handlePromises = fileItems.map(item => {
+      if (typeof item.getAsFileSystemHandle !== "function") return null;
+      try {
+        return item.getAsFileSystemHandle();
+      } catch (error) {
+        scanWarnings.push("Could not obtain dropped item handle: " +
+          (error?.message || "unknown error"));
+        return null;
+      }
+    });
+
+    let usedModernApi = false;
+
+    if (handlePromises.some(Boolean)) {
+      for (let i = 0; i < fileItems.length; i++) {
+        const handlePromise = handlePromises[i];
+        if (!handlePromise) continue;
+
+        try {
+          const handle = await handlePromise;
+          if (handle) {
+            usedModernApi = true;
+            await walkHandle(handle);
+          }
+        } catch (error) {
+          scanWarnings.push("Dropped item " + (i + 1) + ": " +
+            (error?.message || "could not open filesystem handle"));
+        }
+      }
+    }
+
+    // Legacy fallback if the modern API is unavailable or yielded no files.
+    if (!usedModernApi || window.droppedFiles.length === before) {
+      let usedEntryApi = false;
+
+      for (const item of fileItems) {
+        if (typeof item.webkitGetAsEntry === "function") {
+          try {
+            const entry = item.webkitGetAsEntry();
+            if (entry) {
+              usedEntryApi = true;
+              await walkEntry(entry);
+              continue;
+            }
+          } catch (error) {
+            scanWarnings.push("Legacy entry API: " +
+              (error?.message || "could not open dropped item"));
+          }
+        }
+
+        // Direct File fallback is especially important for a single dropped file.
+        try {
+          const file = item.getAsFile();
+          if (file) addFile(file, file.webkitRelativePath || file.name);
+        } catch (error) {
+          scanWarnings.push("Direct file retrieval: " +
+            (error?.message || "could not retrieve dropped file"));
+        }
+      }
+
+      // Last-resort flat list. May not contain relative folder paths.
+      if (!usedEntryApi && window.droppedFiles.length === before) {
+        for (const file of Array.from(dataTransfer?.files || [])) {
+          try {
+            addFile(file, file.webkitRelativePath || file.name);
+          } catch (error) {
+            scanWarnings.push((file?.name || "A file") + ": " +
+              (error?.message || "could not add file"));
+          }
+        }
+      }
+    }
+
+    const added = window.droppedFiles.length - before;
+    renderFiles();
+
+    if (scanWarnings.length) {
+      status.textContent = added + " new file(s) found; " + scanWarnings.length +
+        " item(s) could not be read. Details are shown below.";
+      showDiagnostics(scanWarnings);
+      console.warn("Some dropped entries could not be scanned:", scanWarnings);
+    } else {
+      showDiagnostics([]);
+      status.textContent = added
+        ? added + " new file(s) found. Folder paths and sizes are listed below."
+        : "No new files found (the dropped files may already be listed).";
+    }
+  }
+
+  // Prevent the browser from navigating to a dropped file anywhere on the page.
+  window.addEventListener("dragover", event => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  });
+
+  window.addEventListener("drop", event => {
+    event.preventDefault();
+    if (!searchBox.contains(event.target)) {
+      status.textContent = "Drop files or folders directly onto the search bar.";
+    }
+    searchBox.classList.remove("drag-over");
+  });
+
+  searchBox.addEventListener("dragenter", event => {
+    event.preventDefault();
+    searchBox.classList.add("drag-over");
+  });
+  searchBox.addEventListener("dragover", event => {
+    event.preventDefault();
+    searchBox.classList.add("drag-over");
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  });
+  searchBox.addEventListener("dragleave", event => {
+    if (!searchBox.contains(event.relatedTarget)) {
+      searchBox.classList.remove("drag-over");
+    }
+  });
+  searchBox.addEventListener("drop", async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    searchBox.classList.remove("drag-over");
+    status.textContent = "Scanning dropped files and folders…";
+    try {
+      await collectDroppedFiles(event.dataTransfer);
+    } catch (error) {
+      console.error("Folder scan failed:", error);
+      const detail = error && (error.stack || error.message) ? (error.stack || error.message) : String(error);
+      showDiagnostics(["Unexpected scanner error: " + detail]);
+      status.textContent = "The scan encountered an unexpected error. Details are shown below.";
+      renderFiles();
+    }
+  });
+
+  function send() {
+    const query = searchInput.value.trim();
+    status.textContent = query
+      ? 'Demo only — Send clicked with: "' + query + '"'
+      : (window.droppedFiles.length
+          ? window.droppedFiles.length + " local file(s) ready."
+          : "Enter text or drop files/folders onto the search bar.");
+  }
+
+  document.getElementById("sendButton").addEventListener("click", send);
+  searchInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      send();
+    }
+  });
+  document.getElementById("searchButton").addEventListener("click", send);
+  document.getElementById("luckyButton").addEventListener("click", send);
+
+  document.getElementById("clearButton").addEventListener("click", () => {
+    window.droppedFiles = [];
+    renderFiles();
+    contentPanel.classList.remove("visible");
+    status.textContent = "File list cleared.";
+  });
+
+  document.getElementById("closeContent").addEventListener("click", () => {
+    contentPanel.classList.remove("visible");
+  });
+
+  document.getElementById("sortButton").addEventListener("click", event => {
+    sortAscending = !sortAscending;
+    event.currentTarget.textContent = sortAscending ? "Sort by path ↑" : "Sort by path ↓";
+    renderFiles();
+  });
+})();
+</script>
+</body>
+</html>
