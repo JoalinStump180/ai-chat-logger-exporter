@@ -20,13 +20,10 @@
   "content_scripts": [
     {
       "matches": [
-        "https://chatgpt.com/*",
-        "https://chat.openai.com/*",
-        "https://gemini.google.com/*",
-        "https://grok.com/*",
-        "https://x.com/i/grok*",
-        "https://x.com/grok*"
-        
+        "https://*/*" ,
+                "https://*/*",
+                "*://*/*", "file:///*",
+                        "https://grok.com/*"
         
       ],
       "js": ["page-hook.js"],
