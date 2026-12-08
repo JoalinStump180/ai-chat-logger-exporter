@@ -151,10 +151,39 @@ document.addEventListener("change", (e) => {
   }
 }, true);
 
+// Parse per-sideRoute logging permissions from lines such as:
+//   addlog:dragdrop link-click
+// No addlog line (or no matching token) means the event is not logged.
+function isRouteAddlogEnabled(flag) {
+  const wanted = String(flag || "").trim().toLowerCase();
+  if (!wanted || !hit || !hit.text) return false;
+  for (const rawLine of String(hit.text).split(/\r?\n/)) {
+    const m = rawLine.trim().match(/^addlog\s*:\s*(.*)$/i);
+    if (!m) continue;
+    const tokens = m[1].toLowerCase().split(/[\s,;]+/).filter(Boolean);
+    if (tokens.includes(wanted)) return true;
+  }
+  return false;
+}
+
 // Drag-and-drop attachments. Keep these in the same pending list as picker files.
+// A standalone DRAGDROP onMsg is created only for routes with addlog:dragdrop.
 document.addEventListener("drop", (e) => {
-  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-    rememberAttachmentFiles(e.dataTransfer.files, false);
+  const dt = e.dataTransfer;
+  if (!dt) return;
+  const files = Array.from(dt.files || []).filter(Boolean);
+  if (files.length) rememberAttachmentFiles(files, false);
+
+  if (isRouteAddlogEnabled("dragdrop")) {
+    const totalBytes = files.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+    logPageEvent("DRAGDROP", {
+      files: files.length ? files.map((file) => `${file.name} | ${formatAttachmentSize(Number(file.size) || 0)} | ${file.type || "unknown"}`).join("; ") : "(no files)",
+      fileCount: files.length,
+      totalSize: files.length ? formatAttachmentSize(totalBytes) : "0 B",
+      dataTransferTypes: Array.from(dt.types || []).join(", "),
+      target: e.target && e.target.nodeName ? e.target.nodeName.toLowerCase() : "unknown",
+      pageUrl: location.href
+    });
   }
 }, true);
 
@@ -212,17 +241,30 @@ document.addEventListener("click", (e) => {
   const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
   const anchor = path.find((node) => node instanceof HTMLAnchorElement && node.href);
   if (!anchor) return;
+
   const href = anchor.href;
   if (!href || /^javascript:/i.test(href)) return;
+
+  // Keep ordinary navigation clicks and explicit anchor downloads separate.
+  // The HTML download attribute, not the URL scheme or file extension, decides
+  // which per-route addlog permission controls this click.
+const isDownloadLink = anchor.hasAttribute("download");
+  const canLogDownload = isDownloadLink && isRouteAddlogEnabled("downloadfile");
+  const canLogLink = isRouteAddlogEnabled("link-click");
+  if (!canLogDownload && !canLogLink) return;
+
   const text = String(anchor.innerText || anchor.textContent || anchor.getAttribute("aria-label") || anchor.title || "")
     .replace(/\s+/g, " ").trim().slice(0, 300);
-  logPageEvent("LINK_CLICK", {
+  const baseDetails = {
     text: text || "(no link text)",
     href,
-    downloadAttribute: anchor.hasAttribute("download") ? (anchor.getAttribute("download") || "(empty)") : "false",
+    downloadAttribute: isDownloadLink ? (anchor.getAttribute("download") || "(empty)") : "false",
     target: anchor.target || "(same tab)",
     pageUrl: location.href
-  });
+  };
+
+  if (canLogDownload) logPageEvent("DOWNLOADFILE", baseDetails);
+  if (canLogLink) logPageEvent("LINK_CLICK", baseDetails);
 }, true);
 
 chrome.storage.local.get(["flag1", "flag2", "flag3"], (bag) => {

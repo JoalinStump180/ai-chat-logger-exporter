@@ -4,6 +4,13 @@ const nidToConvKey = new Map(); // Maps every node ID directly to its exact conv
 
 const $ = (id) => document.getElementById(id);
 
+
+document.getElementById('toggleStatusBar').addEventListener('change', function () {
+    document.getElementById('status').style.display =
+        this.checked ? '' : 'none';
+});
+
+
 // Keep the user-adjustable head-alignment offset across explorer reloads.
 (function initHeadOffsetControl() {
   const key = "aiChatExplorerHeadOffsetPx";
@@ -629,15 +636,24 @@ function searchInFavOnlyLiked() {
   return filter === "favorites" && parseSearch($("q").value).tokens.length > 0;
 }
 function findByNid(nid) {
+  //return null;
+  
+    //console.log("explorer2.js: findByNid(nid) is called, nid is: ", nid);
   const id = String(nid || "");
   const kind = (id.startsWith("ans-") || id.startsWith("seo-")) ? "answer" : id.startsWith("onMsg-") ? "onMsg" : "ask";
   const rest = id.replace(/^(?:onMsg|ask|ans|sei|seo)-/, "");
   const maps = [asksByConv, recycleAsks];
+  //const maps = [asksByConv];
   for (const map of maps) {
     for (const list of map.values()) {
       for (const ask of list) {
         const askNid = askNidPrefix(ask) + "-" + (ask.recordKey || ask.localIndex);
-        if (kind !== "answer" && (ask.recordKey === rest || askNid === id)) return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };
+        if (kind !== "answer" && (ask.recordKey === rest || askNid === id)) {
+        
+         console.log( 'return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };' , 'node:', ask , 'kind'  ,isOnMsg(ask) ? "onMsg" : "ask" );
+        return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };
+        
+        }
         for (const ans of (ask.answers || [])) {
           const ansNid = answerNidPrefix(ans) + "-" + (ans.recordKey || ans.localIndex);
           if (kind === "answer" && (ans.recordKey === rest || ansNid === id)) return { node: ans, kind: "answer", parent: ask };
@@ -2043,6 +2059,7 @@ function selectItemByNid(nid, scroll = false, scrollMode = "center") {
     const revealHead = scrollMode === "head" && textLength >= 240;
 const wrap = el.closest(".listwrap") || document.querySelector(".listwrap");
  //scrollItemFirstLineToCenter(el);
+ //el.scrollIntoView({ block: "start", inline: "nearest", behavior: "smooth" });
  scrollItemFirstLineToCenterTempMarker(el);
    if (0) if (revealHead) {
       // Positive offset places the item this many pixels below the top of
@@ -2060,7 +2077,7 @@ const wrap = el.closest(".listwrap") || document.querySelector(".listwrap");
         wrap.scrollTo({ top: targetTop, behavior: "smooth" });
       } else {
         //el.scrollIntoView({ block: "start", inline: "nearest", behavior: "smooth" });
-        scrollItemFirstLineToCenter(el);
+        //scrollItemFirstLineToCenter(el);
       }
     } else {
     
@@ -2069,7 +2086,7 @@ const wrap = el.closest(".listwrap") || document.querySelector(".listwrap");
     //    inline: "nearest",
     //    behavior: "smooth"
     //  });
-    scrollItemFirstLineToCenter(el);
+   // scrollItemFirstLineToCenter(el);
     
     }
   }
@@ -2822,9 +2839,56 @@ function refreshChatTitle(ck, title) {
     else td.appendChild(document.createTextNode(title));
   });
 }
+document.addEventListener("click", function (e) {
+
+  
+  
+
+  const btn = e.target.closest(".chat-clear-dom");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  clearChatDom(btn.dataset.ck || "");
+  $("status").textContent = "Cleared DOM for chat " + (btn.dataset.ck || "");
+});
+
+function clearChatDom(ck) {
+  if (!ck) return;
+  const titlePane = $("titleView");
+  if (titlePane) {
+    const detail = titlePane.querySelector('tr.cmt-row[data-ck="' + CSS.escape(String(ck)) + '"]');
+    if (detail) detail.remove();
+  }
+  const datePane = $("dateTimeView");
+  if (datePane) {
+    datePane.querySelectorAll('[data-ck="' + CSS.escape(String(ck)) + '"]').forEach(function (el) {
+      if (el.classList.contains("ptt-node") || el.classList.contains("cmt-row") || el.classList.contains("banner")) el.remove();
+    });
+  }
+  openChats.delete(String(ck));
+  chatUnfoldModes.delete(String(ck));
+}
+
+
+
 
 // Delegate from the document so Read more / Show less works in both panes.
 document.addEventListener("click", function (e) {
+//document.addEventListener("mousedown", function (e) {
+	
+	
+  if (1) {
+  	  const itemRow = e.target.closest("tr.item-row");
+  if (itemRow && itemRow.dataset.nid) {
+      e.preventDefault();
+    e.stopPropagation();
+    //hitNavFresh = 1;
+    selectItemByNid(itemRow.dataset.nid, false);
+    return;
+  }
+  }
+	
+	
   const titleEdit = e.target.closest("button[data-title-edit][data-ck]");
   if (titleEdit) {
     e.preventDefault();
@@ -3020,12 +3084,7 @@ prependActionRecordToNonEmptyPane(actionEntry);
     selectItemByNid(pttNode.dataset.nid, false);
     return;
   }
-  const itemRow = e.target.closest("tr.item-row");
-  if (itemRow && itemRow.dataset.nid) {
-    hitNavFresh = 1;
-    selectItemByNid(itemRow.dataset.nid, false);
-    return;
-  }
+
   
 function removeAskFromMemory(recordKey, kind, nid) {
   const maps = [asksByConv, recycleAsks];
@@ -3063,31 +3122,6 @@ function removeItemDom(nid) {
   });
 }
 
-function clearChatDom(ck) {
-  if (!ck) return;
-  const titlePane = $("titleView");
-  if (titlePane) {
-    const detail = titlePane.querySelector('tr.cmt-row[data-ck="' + CSS.escape(String(ck)) + '"]');
-    if (detail) detail.remove();
-  }
-  const datePane = $("dateTimeView");
-  if (datePane) {
-    datePane.querySelectorAll('[data-ck="' + CSS.escape(String(ck)) + '"]').forEach(function (el) {
-      if (el.classList.contains("ptt-node") || el.classList.contains("cmt-row") || el.classList.contains("banner")) el.remove();
-    });
-  }
-  openChats.delete(String(ck));
-  chatUnfoldModes.delete(String(ck));
-}
-
-document.addEventListener("click", function (e) {
-  const btn = e.target.closest(".chat-clear-dom");
-  if (!btn) return;
-  e.preventDefault();
-  e.stopPropagation();
-  clearChatDom(btn.dataset.ck || "");
-  $("status").textContent = "Cleared DOM for chat " + (btn.dataset.ck || "");
-});
 
 const unfoldAllBtn = e.target.closest(".chat-unfold-all");
   if (unfoldAllBtn) {
@@ -3095,19 +3129,25 @@ const unfoldAllBtn = e.target.closest(".chat-unfold-all");
     e.stopPropagation();
     const ck = String(unfoldAllBtn.dataset.ck || "");
     if (!ck) return;
-    openChats.add(ck);
+    
+    
+        openChats.add(ck);
     chatUnfoldModes.set(ck, "all");
-    const bar = document.querySelector('#titleView tr[data-id][data-ck="' + CSS.escape(ck) + '"]');
-    let detail = bar && bar.nextElementSibling;
-    if (!detail || !detail.classList.contains("cmt-row") || String(detail.dataset.ck || "") !== ck) {
-      const session = matched.find(function (r) { return String(r.convKey) === ck; }) || sessionForConversationKey(ck);
-      if (bar && session) {
-        const tokens = parseSearch($("q").value).tokens;
-        bar.insertAdjacentHTML("afterend", '<tr class="cmt-row" data-ck="' + esc(ck) + '"><td colspan="6">' + askBlock(session, viewAsks(ck), tokens) + "</td></tr>");
+
+    // do not use chatItemOrder / its cache
+    const asks = viewAsks(ck) || [];
+    const tokens = parseSearch($("q").value).tokens;
+    asks.forEach(function (c) {
+      const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
+      ensureTitleNidRendered(askNid, tokens);
+      (c.answers || []).forEach(function (a) {
+        const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
+        ensureTitleNidRendered(ansNid, tokens);
         dirtyflag1 = true;
-      }
-    }
-    applyChatItemVisibility(ck, true);
+      });
+    });
+
+    // still un-hide the detail
     const shown = document.querySelector('#titleView tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
     if (shown) {
       shown.hidden = false;
@@ -3118,6 +3158,9 @@ const unfoldAllBtn = e.target.closest(".chat-unfold-all");
     }
     return;
   }
+  
+  
+  
   const unfoldExistingBtn = e.target.closest(".chat-unfold-existing");
   if (unfoldExistingBtn) {
     e.preventDefault();
@@ -3315,7 +3358,24 @@ const unfoldAllBtn = e.target.closest(".chat-unfold-all");
   document.querySelectorAll("#titleView tr[data-id], #dateTimeView tr[data-id]").forEach(function (x) {
     x.classList.toggle("sel", Number(x.dataset.id) === selectedId);
   });
+  
+  if (0) {
+  	  const itemRow = e.target.closest("tr.item-row");
+  if (itemRow && itemRow.dataset.nid) {
+      e.preventDefault();
+    e.stopPropagation();
+    hitNavFresh = 1;
+    selectItemByNid(itemRow.dataset.nid, false);
+    return;
+  }
+  }
+  
+  
+  
 });
+//end of click big
+//end of "click" big
+
 
 $("hitBody").addEventListener("click", function (e) {
   const tr = e.target.closest("tr[data-hi]");
@@ -4693,7 +4753,7 @@ function applyBagFilter() {
     const inBag = allowed.has(ck);
     row.hidden = !inBag;
     const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-    if (detail) detail.hidden = !inBag;
+    if (detail) detail.hidden = !inBag || !openChats.has(ck);
   });
 }
 
@@ -4701,6 +4761,10 @@ if (0) document.querySelector(".side").addEventListener("click", function (e) {
    applyBagFilter( );
    })
 if (1) document.querySelector(".side").addEventListener("click", function (e) {
+
+const wrap = document.querySelector(".listwrap");
+if (wrap) wrap.scrollTop = 0;
+
   const el = e.target.closest("[data-filter]");
   if (!el) return;
   document.querySelectorAll(".side [data-filter]").forEach(function (x) { x.classList.remove("on"); });
@@ -4716,7 +4780,7 @@ if (filter === "actions") {
   }
 
   hideActionPane();
-  applyBagFilter();
+  //applyBagFilter();
   
   
   //seek("");
@@ -4732,7 +4796,7 @@ if (filter === "actions") {
     const inBag = r ? chatMatchesBag(r) : false;
     row.hidden = !inBag;
           const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-      if (detail) detail.hidden = !inBag;
+      if (detail) detail.hidden = !inBag || !openChats.has(ck);
     
 
     
@@ -4870,6 +4934,8 @@ function clearExistingKeepHits() {
 
 $("reloadBtn").onclick = function () { clearExistingKeepHits(); };
 $("clearAllBtn").onclick = function () {
+const wrap = document.querySelector(".listwrap");
+if (wrap) wrap.scrollTop = 0;
   $("q").value = "";
   searchHitNids.clear();
   navigationPinnedNids.clear();  //added this 
@@ -5464,26 +5530,43 @@ function parseChatUrl(raw) {
 if ($("sideManualChat")) {
   $("sideManualChat").addEventListener("click", async function () {
     $("sideMenu").hidden = true;
-    const url = prompt("Paste chat URL (e.g. https://chatgpt.com/c/....):");
-    if (!url || !url.trim()) return;
-    const parsed = parseChatUrl(url);
-    if (!parsed) {
-      alert("Could not parse platform / conversation id from that URL.");
-      return;
-    }
-    const title = prompt("Optional title (leave empty to use the id):", "") || "";
+    const raw = prompt("Paste chat URL (e.g. https://chatgpt.com/c/....):");
+    if (!raw || !raw.trim()) return;
+    
+    
+    const bagId = (sideTarget && sideTarget.dataset.filter) || "";
+    
+    let parsed = parseChatUrl(raw);
+let platform, conversationId, title, url;
+
+if (parsed && parsed.platform && parsed.conversationId) {
+  platform = parsed.platform;
+  conversationId = parsed.conversationId;
+  title = /* optional second prompt or parsed title */ raw;
+  url = parsed.url;
+} else {
+  // fallback: bag’s platform + whole input as title
+  if (!bagId || ["all", "favorites", "recycle"].includes(bagId)) {
+    alert("Right-click a platform bag (chatgpt / grok / gemini / a custom route) first.");
+    return;
+  }
+  platform = bagId;
+  conversationId = "manual-" + Date.now();   // satisfies the non-empty / not-"pending" check
+  title = raw.trim();
+  url = "";
+}
     try {
       const res = await chrome.runtime.sendMessage({
-        type: "log-ask",
-        platform: parsed.platform,
-        conversationId: parsed.conversationId,
-        url: parsed.url,
-        title: title.trim() || parsed.conversationId,
-        text: "",
-        ts: Date.now()
+  type: "log-ask",
+  platform,
+  conversationId,
+  url,
+  title,
+  text: "",
+  ts: Date.now()
       });
       if (!res || res.error) throw new Error((res && res.error) || "failed");
-      $("status").textContent = "Added chat " + parsed.platform + " / " + parsed.conversationId;
+      $("status").textContent = "Added chat " + platform + " / " + conversationId;
       await loadLazy();
     } catch (err) {
       alert("Failed to add chat: " + err.message);

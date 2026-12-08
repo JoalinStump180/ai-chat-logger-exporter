@@ -230,6 +230,9 @@ function initializeUiStateAndLoad() {
   ]).finally(function () { return loadLazy(); });
 }
 const asksByConv = new Map();
+// Direct NID -> record lookup used by title-pane materialization.
+// Each value is { node, kind, convKey }; kind is ask/onMsg/sei/ans/seo.
+const nodeByNid = new Map();
 let recycleItems = [];
 const recycleAsks = new Map();
 let recycleChats = [];
@@ -636,6 +639,7 @@ function searchInFavOnlyLiked() {
   return filter === "favorites" && parseSearch($("q").value).tokens.length > 0;
 }
 function findByNid(nid) {
+    //console.log("explorer2.js: findByNid(nid) is called, nid is: ", nid);
   const id = String(nid || "");
   const kind = (id.startsWith("ans-") || id.startsWith("seo-")) ? "answer" : id.startsWith("onMsg-") ? "onMsg" : "ask";
   const rest = id.replace(/^(?:onMsg|ask|ans|sei|seo)-/, "");
@@ -645,7 +649,13 @@ function findByNid(nid) {
     for (const list of map.values()) {
       for (const ask of list) {
         const askNid = askNidPrefix(ask) + "-" + (ask.recordKey || ask.localIndex);
-        if (kind !== "answer" && (ask.recordKey === rest || askNid === id)) return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };
+        if (kind !== "answer" && (ask.recordKey === rest || askNid === id)) {
+        
+           console.log( 'return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };' , 'node:', ask , 'kind'  ,isOnMsg(ask) ? "onMsg" : "ask" );
+        return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };
+        
+        
+        }
         for (const ans of (ask.answers || [])) {
           const ansNid = answerNidPrefix(ans) + "-" + (ans.recordKey || ans.localIndex);
           if (kind === "answer" && (ans.recordKey === rest || ansNid === id)) return { node: ans, kind: "answer", parent: ask };
@@ -1489,16 +1499,25 @@ function buildGlobalChronologicalIndex() {
   let seq = 0;
   const sourceMaps = [asksByConv, recycleAsks];
   const seen = new Set();
+  nodeByNid.clear();
   sourceMaps.forEach(function (map) {
     map.forEach(function (list, convKey) {
       (list || []).forEach(function (c) {
-        const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
+        const askKind = askNidPrefix(c);
+        const askNid = askKind + "-" + (c.recordKey || c.localIndex);
+        if (askNid && !nodeByNid.has(askNid)) {
+          nodeByNid.set(askNid, { node: c, kind: askKind, convKey: String(convKey) });
+        }
         if (showAskNode(c) && !seen.has(askNid)) {
           seen.add(askNid);
           entries.push({ nid: askNid, ts: Number(c.ts) || 0, seq: seq++ });
         }
         (c.answers || []).forEach(function (a) {
-          const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
+          const answerKind = answerNidPrefix(a);
+          const ansNid = answerKind + "-" + (a.recordKey || a.localIndex);
+          if (ansNid && !nodeByNid.has(ansNid)) {
+            nodeByNid.set(ansNid, { node: a, kind: answerKind, convKey: String(convKey) });
+          }
           if (showAnsNode(a) && !seen.has(ansNid)) {
             seen.add(ansNid);
             entries.push({ nid: ansNid, ts: Number(a.ts) || 0, seq: seq++ });
@@ -2712,6 +2731,9 @@ async function loadLazy() {
     rows = await getAll();
     updateLockAllTitlesButton();
     await loadRecycle();
+    // Refresh both the chronological indexes and the direct NID lookup after
+    // the main and recycle collections have been loaded.
+    buildGlobalChronologicalIndex();
     seek($("q").value);
     $("status").textContent = rows.length
       ? (shown + " of " + matched.length + " shown")
@@ -3104,6 +3126,7 @@ function removeAskFromMemory(recordKey, kind, nid) {
   if (nid) {
     searchHitNids.delete(String(nid));
     nidToConvKey.delete(String(nid));
+    nodeByNid.delete(String(nid));
   }
 }
 
@@ -3761,29 +3784,63 @@ function applyChatItemVisibility(ck, createMissing, preserveExisting) {
   syncDatePaneGroupVisibility();
 }
 
+function flatTitleNodeHtml(entry, nid, convKey, tokens) {
+  if (!entry || !entry.node) return "";
+  const node = entry.node;
+  const kind = entry.kind;
+  const isAnswer = kind === "ans" || kind === "seo";
+  const isLiveMessage = kind === "onMsg";
+  const isSeen = kind === "sei" || kind === "seo";
+  const localIndex = node.localIndex == null ? "?" : node.localIndex;
+  const tag = isAnswer
+    ? (isSeen ? "seo#" : "ans#") + localIndex
+    : (isLiveMessage ? "onMsg#" : isSeen ? "sei#" : "ask#") + localIndex;
+  const text = node.text || "";
+  return pttNode({
+    nid: nid,
+    ts: node.ts,
+    ck: convKey,
+    tag: tag,
+    body: fmtTs(node.ts) + "  " + text,
+    bodyPrefix: fmtTs(node.ts) + "  ",
+    foldText: text,
+    tokens: tokens || [],
+    kidsHtml: "",
+    open: false,
+    liked: nodeLiked(node),
+    titlePane: true,
+    recordKey: node.recordKey || "",
+    storeKind: isAnswer ? "answer" : (isLiveMessage ? "onMsg" : "ask"),
+    editText: text
+  });
+}
+
 function ensureTitleNidRendered(nid, tokens) {
-    //dirtyflag1 = false;
-    //console.log("in begin of   ensureTitleNidRendered :    "  ,nid, tokens   );
+  nid = String(nid || "");
   const titleBody = $("titleView");
+  if (!titleBody) return false;
+
   const already = titleBody.querySelector('[data-nid="' + CSS.escape(nid) + '"]');
   if (already) { already.hidden = false; return true; }
-  
-  
-  
-   dirtyflag1 = true;
-   //alert ("  in  ensureTitleNidRendered dirtyflag1 = true;");
-  const hit = findByNid(nid);
-  const ck = owningConversationKeyForNid(nid);
-  if (!hit || !ck) return false;
+
+  // Build the direct lookup on first use. Thereafter this function does not
+  // call findByNid() or scan the ask/answer collections.
+  if (globalChronologicalIndexGeneration === 0) buildGlobalChronologicalIndex();
+  const entry = nodeByNid.get(nid);
+  if (!entry || !entry.node) return false;
+  const ck = String(entry.convKey || "");
+  if (!ck) return false;
+
+  dirtyflag1 = true;
   const session = sessionForConversationKey(ck);
   if (!session) return false;
 
   // Navigation may materialize an item, but must not change the user's
   // per-chat folded/unfolded choice. Keep openChats as the source of truth.
   let sessionRow = Array.from(titleBody.querySelectorAll('tr[data-id][data-ck]'))
-    .find(el => String(el.dataset.ck) === String(ck));
+    .find(el => String(el.dataset.ck) === ck);
   if (!sessionRow) {
-    const sessionIndex = matched.findIndex(r => String(r.convKey) === String(ck));
+    const sessionIndex = matched.findIndex(r => String(r.convKey) === ck);
     const nextSession = Array.from(titleBody.querySelectorAll('tr[data-id][data-ck]')).find(function (el) {
       const idx = matched.findIndex(r => String(r.convKey) === String(el.dataset.ck));
       return sessionIndex >= 0 && idx > sessionIndex;
@@ -3791,63 +3848,44 @@ function ensureTitleNidRendered(nid, tokens) {
     if (nextSession) nextSession.insertAdjacentHTML("beforebegin", rowHtml(session));
     else titleBody.insertAdjacentHTML("beforeend", rowHtml(session));
     sessionRow = Array.from(titleBody.querySelectorAll('tr[data-id][data-ck]'))
-      .find(el => String(el.dataset.ck) === String(ck));
+      .find(el => String(el.dataset.ck) === ck);
   }
   if (!sessionRow) return false;
 
   let detail = sessionRow.nextElementSibling;
-  if (!detail || !detail.classList.contains("cmt-row") || String(detail.dataset.ck) !== String(ck)) {
+  if (!detail || !detail.classList.contains("cmt-row") || String(detail.dataset.ck) !== ck) {
     sessionRow.insertAdjacentHTML("afterend",
       '<tr class="cmt-row" data-ck="' + esc(ck) + '" data-navigation-materialized="1"><td colspan="6"><div class="ptt-tree"></div></td></tr>');
     detail = sessionRow.nextElementSibling;
   }
   if (!detail) return false;
-  // A newly materialized detail row follows the existing fold state. If the
-  // row already existed, preserve its current visibility rather than revealing it.
   if (detail.dataset.navigationMaterialized === "1") {
-    detail.hidden = !openChats.has(String(ck));
+    detail.hidden = !openChats.has(ck);
     delete detail.dataset.navigationMaterialized;
   }
+
   const cell = detail.querySelector("td");
   if (!cell) return false;
 
-  const chooseTree = function (forLive) {
-    let trees = Array.from(cell.querySelectorAll(".ptt-tree"));
-    if (!trees.length) {
-      cell.insertAdjacentHTML("beforeend", '<div class="ptt-tree"></div>');
-      trees = Array.from(cell.querySelectorAll(".ptt-tree"));
-    }
-    return forLive ? trees[0] : trees[trees.length - 1];
-  };
-
-  // For an answer, make sure its parent ask is rendered first.
-  if (hit.kind === "answer") {
-    const parent = hit.parent;
-    const parentNid = askNidPrefix(parent) + "-" + (parent.recordKey || parent.localIndex);
-    let parentEl = titleBody.querySelector('[data-nid="' + CSS.escape(parentNid) + '"]');
-    if (!parentEl) {
-      const parentTree = chooseTree(false);
-      insertNidTimestampOrdered(parentTree, nodeHtmlFor(parentNid, ck, []), parent.ts);
-      parentEl = titleBody.querySelector('[data-nid="' + CSS.escape(parentNid) + '"]');
-    }
-    if (!parentEl) return false;
-    let kids = parentEl.querySelector(":scope > .ptt-kids");
-    if (!kids) {
-      parentEl.insertAdjacentHTML("beforeend", '<div class="ptt-kids"></div>');
-      kids = parentEl.querySelector(":scope > .ptt-kids");
-    }
-    if (!kids) return false;
-    // Do not change the parent's answer-fold state merely to materialize a
-    // navigation target. The target can remain inside a folded subtree.
-    insertNidTimestampOrdered(kids, nodeHtmlFor(nid, ck, []), hit.node.ts);
-    const row = parentEl.querySelector(":scope > .ptt-row");
-    if (row && !row.querySelector('.ptt-tog[data-side="R"]')) {
-      row.insertAdjacentHTML("beforeend", '<button type="button" class="ptt-tog" data-side="R">' + (kids.hidden ? '+' : '−') + '</button>');
-    }
-  } else {
-    const tree = chooseTree(hit.kind === "onMsg");
-    insertNidTimestampOrdered(tree, nodeHtmlFor(nid, ck, []), hit.node.ts);
+  // All item types share one tree. If an older render left multiple trees,
+  // consolidate their top-level nodes into the first tree before inserting.
+  let tree = cell.querySelector(".ptt-tree");
+  if (!tree) {
+    cell.insertAdjacentHTML("beforeend", '<div class="ptt-tree"></div>');
+    tree = cell.querySelector(".ptt-tree");
   }
+  if (!tree) return false;
+  Array.from(cell.querySelectorAll(".ptt-tree")).slice(1).forEach(function (extraTree) {
+    Array.from(extraTree.children).filter(el => el.classList.contains("ptt-node")).forEach(function (node) {
+      insertNidTimestampOrdered(tree, node.outerHTML, node.dataset.ts);
+      node.remove();
+    });
+    extraTree.remove();
+  });
+
+  const html = flatTitleNodeHtml(entry, nid, ck, tokens || []);
+  if (!html) return false;
+  insertNidTimestampOrdered(tree, html, entry.node.ts);
   return !!titleBody.querySelector('[data-nid="' + CSS.escape(nid) + '"]');
 }
 
@@ -4768,7 +4806,7 @@ if (filter === "actions") {
   }
 
   hideActionPane();
-  applyBagFilter();
+  //applyBagFilter();
   
   
   //seek("");
@@ -4784,7 +4822,7 @@ if (filter === "actions") {
     const inBag = r ? chatMatchesBag(r) : false;
     row.hidden = !inBag;
           const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-      if (detail) detail.hidden = !inBag;
+      if (detail) detail.hidden = !inBag || !openChats.has(ck);
     
 
     
@@ -4922,6 +4960,8 @@ function clearExistingKeepHits() {
 
 $("reloadBtn").onclick = function () { clearExistingKeepHits(); };
 $("clearAllBtn").onclick = function () {
+const wrap = document.querySelector(".listwrap");
+if (wrap) wrap.scrollTop = 0;
   $("q").value = "";
   searchHitNids.clear();
   navigationPinnedNids.clear();  //added this 
@@ -6897,6 +6937,8 @@ function upsertAskLive(ask) {
   list.push(ask);
   list.sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
   asksByConv.set(ask.convKey, list);
+  const nid = askNidPrefix(ask) + "-" + (ask.recordKey || ask.localIndex);
+  nodeByNid.set(String(nid), { node: ask, kind: askNidPrefix(ask), convKey: String(ask.convKey) });
 }
 
 function moveChatBarToTop(ck) {
