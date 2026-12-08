@@ -1,5 +1,136 @@
 importScripts("db.js");
 
+
+// Recent content-script context, keyed by tabId, used to attach downloads
+// (including Blob/object-URL downloads) to the originating chat.
+const recentPageContextByTab = new Map();
+const downloadSizeLogged = new Set();
+
+function formatDownloadBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return "unknown";
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + " MB";
+  return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+}
+
+function contextFromReferrer(referrerUrl) {
+  try {
+    const u = new URL(referrerUrl);
+    const host = u.hostname.toLowerCase();
+    let platform = host.includes("chatgpt") || host.includes("openai") ? "chatgpt" :
+      host.includes("gemini") ? "gemini" :
+      (host.includes("grok") || host === "x.com") ? "grok" : "";
+    // Do not turn unrelated browser downloads into generic Event Explorer chats.
+    if (!platform) return null;
+    let conversationId = "";
+    if (platform === "chatgpt") {
+      const m = u.pathname.match(/^\/(?:g\/[^/]+\/)?c\/([^/]+)/i);
+      conversationId = m ? m[1] : "";
+    } else if (platform === "gemini") {
+      const m = u.pathname.match(/\/app\/([^/]+)/i);
+      conversationId = m ? m[1] : "";
+    } else if (platform === "grok") {
+      const m = u.pathname.match(/^\/(?:c|chat|conversation)\/([^/]+)/i);
+      conversationId = m ? m[1] : "";
+    }
+    return {
+      platform,
+      conversationId: conversationId || u.pathname || u.host,
+      url: u.origin + u.pathname + u.search,
+      title: u.host
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function saveOnMsgEvent(context, eventName, details, ts) {
+  if (!context || !context.platform || !context.conversationId) return;
+  const stamp = Number(ts) || Date.now();
+  const text = "[" + eventName + "]\n" + Object.entries(details || {})
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([key, value]) => key + ": " + String(value))
+    .join("\n");
+  const payload = {
+    ...context,
+    text,
+    ts: stamp,
+    nonce: "download-event-" + stamp + "-" + Math.random().toString(36).slice(2),
+    source: "page-event",
+    logAsks: true
+  };
+  const result = await upsertConversation(payload);
+  if (result && result.savedAsk && result.askKey) {
+    chrome.runtime.sendMessage({
+      type: "explorer-ask-added",
+      convKey: result.convKey,
+      askKey: result.askKey,
+      askLocalIndex: result.askLocalIndex,
+      platform: payload.platform,
+      conversationId: payload.conversationId,
+      url: payload.url || "",
+      title: payload.title || "",
+      text: payload.text,
+      ts: payload.ts,
+      source: "onMsg"
+    }).catch(function () {});
+  }
+}
+
+function downloadBasename(path) {
+  const raw = String(path || "");
+  return raw.split(/[\\/]/).filter(Boolean).pop() || raw || "(filename unavailable)";
+}
+
+async function getDownloadContext(item) {
+  if (item && Number.isInteger(item.tabId) && recentPageContextByTab.has(item.tabId)) {
+    return recentPageContextByTab.get(item.tabId);
+  }
+  return contextFromReferrer(item && item.referrer);
+}
+
+if (chrome.downloads && chrome.downloads.onCreated) {
+  chrome.downloads.onCreated.addListener((item) => {
+    (async () => {
+      const context = await getDownloadContext(item);
+      const filename = downloadBasename(item.filename);
+      const size = Number(item.totalBytes) >= 0 ? formatDownloadBytes(item.totalBytes) : "not available yet";
+      await saveOnMsgEvent(context, "DOWNLOAD_STARTED", {
+        filename,
+        size,
+        url: item.url || "",
+        referrer: item.referrer || "",
+        downloadId: item.id,
+        state: item.state || "in_progress"
+      }, item.startTime ? Date.parse(item.startTime) : Date.now());
+      if (Number(item.totalBytes) >= 0) downloadSizeLogged.add(item.id);
+    })().catch((err) => console.warn("[Event Explorer] download start logging failed:", err));
+  });
+}
+
+if (chrome.downloads && chrome.downloads.onChanged) {
+  chrome.downloads.onChanged.addListener((delta) => {
+    if (!delta || downloadSizeLogged.has(delta.id)) return;
+    const currentBytes = delta.totalBytes && Number(delta.totalBytes.current);
+    if (!Number.isFinite(currentBytes) || currentBytes < 0) return;
+    downloadSizeLogged.add(delta.id);
+    chrome.downloads.search({ id: delta.id }).then(async (items) => {
+      const item = items && items[0];
+      if (!item) return;
+      const context = await getDownloadContext(item);
+      await saveOnMsgEvent(context, "DOWNLOAD_SIZE", {
+        filename: downloadBasename(item.filename),
+        size: formatDownloadBytes(currentBytes),
+        bytes: currentBytes,
+        downloadId: item.id,
+        state: item.state || "in_progress"
+      }, Date.now());
+    }).catch((err) => console.warn("[Event Explorer] download size logging failed:", err));
+  });
+}
+
 function pad(n) {
   return String(n).padStart(2, "0");
 }
@@ -679,12 +810,33 @@ async function setAllConversationTitleLocks(payload) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === "register-page-context") {
+    if (_sender && _sender.tab && Number.isInteger(_sender.tab.id) && msg.platform && msg.conversationId) {
+      recentPageContextByTab.set(_sender.tab.id, {
+        platform: msg.platform,
+        conversationId: msg.conversationId,
+        url: msg.url || "",
+        title: msg.title || ""
+      });
+    }
+    if (sendResponse) sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg && msg.type === "set-liked") {
     setLiked(msg).then(sendResponse).catch((err) => sendResponse({ error: String(err) }));
     return true;
   }
 
   if (msg && msg.type === "log-ask") {
+    if (_sender && _sender.tab && Number.isInteger(_sender.tab.id) && msg.platform && msg.conversationId) {
+      recentPageContextByTab.set(_sender.tab.id, {
+        platform: msg.platform,
+        conversationId: msg.conversationId,
+        url: msg.url || "",
+        title: msg.title || ""
+      });
+    }
     upsertConversation(msg).then(function (result) {
       sendResponse(result);
       if (result && result.savedAsk && result.askKey) {

@@ -158,6 +158,73 @@ document.addEventListener("drop", (e) => {
   }
 }, true);
 
+// --------------------------------------------------
+// Page link-click logging -> current conversation as an onMsg record
+// --------------------------------------------------
+function getPageEventContext() {
+  const u = new URL(location.href);
+  u.hash = "";
+  const eventPlatform = platform || (hit && hit.id) ||
+    (u.hostname.includes("gemini") ? "gemini" :
+     (u.hostname.includes("grok") || u.hostname === "x.com") ? "grok" :
+     (u.hostname.includes("chatgpt") || u.hostname.includes("openai")) ? "chatgpt" : "web");
+  const conversationId = getConversationId() || u.pathname || u.host;
+  return {
+    platform: eventPlatform,
+    conversationId,
+    url: u.origin + u.pathname + u.search,
+    title: document.title || u.host
+  };
+}
+
+function registerCurrentPageEventContext() {
+  const ctx = getPageEventContext();
+  chrome.runtime.sendMessage({ type: "register-page-context", ...ctx }, () => void chrome.runtime.lastError);
+}
+
+// Register on initial load so button-triggered downloads (not just anchor
+// downloads) can still be associated with this page's current conversation.
+registerCurrentPageEventContext();
+
+function logPageEvent(eventName, details) {
+  const ctx = getPageEventContext();
+  const ts = Date.now();
+  const nonce = "page-event-" + ts + "-" + Math.random().toString(36).slice(2);
+  const text = "[" + eventName + "]\n" + Object.entries(details || {})
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([key, value]) => key + ": " + String(value))
+    .join("\n");
+  chrome.runtime.sendMessage({
+    type: "log-ask",
+    ...ctx,
+    text,
+    source: "page-event",
+    logAsks: true,
+    ts,
+    nonce
+  }, () => void chrome.runtime.lastError);
+}
+
+document.addEventListener("click", (e) => {
+  // Refresh the tab-to-chat association on every click, including buttons
+  // whose page JavaScript may create a Blob/object-URL download.
+  registerCurrentPageEventContext();
+  const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+  const anchor = path.find((node) => node instanceof HTMLAnchorElement && node.href);
+  if (!anchor) return;
+  const href = anchor.href;
+  if (!href || /^javascript:/i.test(href)) return;
+  const text = String(anchor.innerText || anchor.textContent || anchor.getAttribute("aria-label") || anchor.title || "")
+    .replace(/\s+/g, " ").trim().slice(0, 300);
+  logPageEvent("LINK_CLICK", {
+    text: text || "(no link text)",
+    href,
+    downloadAttribute: anchor.hasAttribute("download") ? (anchor.getAttribute("download") || "(empty)") : "false",
+    target: anchor.target || "(same tab)",
+    pageUrl: location.href
+  });
+}, true);
+
 chrome.storage.local.get(["flag1", "flag2", "flag3"], (bag) => {
   flags.flag1 = !!bag.flag1;
   flags.flag2 = !!bag.flag2;
