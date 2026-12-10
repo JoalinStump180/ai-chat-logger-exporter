@@ -4,6 +4,13 @@ const nidToConvKey = new Map(); // Maps every node ID directly to its exact conv
 
 const $ = (id) => document.getElementById(id);
 
+
+document.getElementById('toggleStatusBar').addEventListener('change', function () {
+    document.getElementById('status').style.display =
+        this.checked ? '' : 'none';
+});
+
+
 // Keep the user-adjustable head-alignment offset across explorer reloads.
 (function initHeadOffsetControl() {
   const key = "aiChatExplorerHeadOffsetPx";
@@ -61,6 +68,8 @@ function cancelPendingExistingTimeSliderNavigation() {
  
 // Per-conversation chronological navigation index; reused until the global item index changes.
 const currentChatNavIndexCache = new Map();
+// Per-active-bag chronological navigation index for U/V controls.
+const currentBagNavIndexCache = new Map();
 let globalChronologicalIndexGeneration = 0;
 let hitNavFresh = 0; // 1 = next prev/next hit should find the neighbor of the selection
 let hitNavNid = null; // last item jumped to, so later clicks step one item not one line
@@ -223,6 +232,9 @@ function initializeUiStateAndLoad() {
   ]).finally(function () { return loadLazy(); });
 }
 const asksByConv = new Map();
+// Direct NID -> record lookup used by title-pane materialization.
+// Each value is { node, kind, convKey }; kind is ask/onMsg/sei/ans/seo.
+const nodeByNid = new Map();
 let recycleItems = [];
 const recycleAsks = new Map();
 let recycleChats = [];
@@ -629,15 +641,21 @@ function searchInFavOnlyLiked() {
   return filter === "favorites" && parseSearch($("q").value).tokens.length > 0;
 }
 function findByNid(nid) {
+    //console.log("explorer2.js: findByNid(nid) is called, nid is: ", nid);
   const id = String(nid || "");
   const kind = (id.startsWith("ans-") || id.startsWith("seo-")) ? "answer" : id.startsWith("onMsg-") ? "onMsg" : "ask";
   const rest = id.replace(/^(?:onMsg|ask|ans|sei|seo)-/, "");
   const maps = [asksByConv, recycleAsks];
+  //const maps = [asksByConv];
   for (const map of maps) {
     for (const list of map.values()) {
       for (const ask of list) {
         const askNid = askNidPrefix(ask) + "-" + (ask.recordKey || ask.localIndex);
-        if (kind !== "answer" && (ask.recordKey === rest || askNid === id)) return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };
+        if (kind !== "answer" && (ask.recordKey === rest || askNid === id)) {
+        return { node: ask, kind: isOnMsg(ask) ? "onMsg" : "ask" };
+        
+        
+        }
         for (const ans of (ask.answers || [])) {
           const ansNid = answerNidPrefix(ans) + "-" + (ans.recordKey || ans.localIndex);
           if (kind === "answer" && (ans.recordKey === rest || ansNid === id)) return { node: ans, kind: "answer", parent: ask };
@@ -660,14 +678,14 @@ function chatMatchesBag_original(r) {
   if (filter === "all") return true;
   return r.platform === filter;
 }
-function chatMatchesBag(r) {
-  if (filter === "favorites") return chatHasLiked(r);
-  if (filter === "recycle") return true;
-  if (filter === "all") return true;
-  if (r.platform === filter) return true;
+function chatMatchesBagForId(r, bagId) {
+  if (!r) return false;
+  if (bagId === "favorites") return chatHasLiked(r);
+  if (bagId === "recycle" || bagId === "all") return true;
+  if (r.platform === bagId) return true;
 
-  // Check custom sidebar routes for platfilter rules in their text
-  const customRoute = sideRoutes.find(function (item) { return item.id === filter; });
+  // Custom sidebar bags can match by platform or chat-id ranges.
+  const customRoute = (sideRoutes || []).find(function (item) { return item.id === bagId; });
   if (customRoute && customRoute.text) {
     const lines = customRoute.text.split(/\r\n|\n|\r/);
     for (let i = 0; i < lines.length; i++) {
@@ -677,13 +695,31 @@ function chatMatchesBag(r) {
         if (target && r.platform === target) return true;
       }
       if (line.indexOf("chatidfilter:") === 0) {
-      const rangeSpec = line.slice("chatidfilter:".length).trim();
-      if (rangeSpec && chatIdInRanges(Number(r.id), rangeSpec)) return true;
+        const rangeSpec = line.slice("chatidfilter:".length).trim();
+        if (rangeSpec && chatIdInRanges(Number(r.id), rangeSpec)) return true;
+      }
     }
-      
-      
-      
+  }
+  return false;
+}
+function chatMatchesBag(r) {
+  return chatMatchesBagForId(r, filter);
+}
+
+// A checked bag is a global exclusion rule: its matching chats are omitted
+// from ordinary search results and global navigation, regardless of which
+// other bag is currently selected. The explicit fill-holes commands bypass
+// this visibility layer so hidden chats can still be loaded deliberately.
+function isChatHiddenByAnyBag(r) {
+  if (!r || !hiddenBagIds || !hiddenBagIds.size) return false;
+  const ck = String(r.convKey || "");
+  for (const bagId of hiddenBagIds) {
+    if (bagId === "actions") continue;
+    if (bagId === "recycle") {
+      if ((recycleChats || []).some(function (x) { return String(x.convKey || "") === ck; })) return true;
+      continue;
     }
+    if (chatMatchesBagForId(r, bagId)) return true;
   }
   return false;
 }
@@ -1457,6 +1493,7 @@ function rowHtml(r) {
     '<button class="chat-unfold-fav" data-ck="' + esc(r.convKey) + '" type="button" title="Unfold liked items in this chat">uf</button>' +
     '<button class="chat-unfold-range" data-ck="' + esc(r.convKey) + '" type="button" title="Unfold a range of items (e.g. 9:18,-17:-8)">ur</button>' +
     '<button class="chat-manual-onmsg" data-ck="' + esc(r.convKey) + '" type="button" title="Manually add an onMsg item">MO</button>' +
+    '<button class="chat-clear-dom" data-ck="' + esc(r.convKey) + '" type="button" title="Clear this chat\'s rendered DOM only">CL</button>' +
     '<button class="chat-fold" data-ck="' + esc(r.convKey) + '" type="button" title="Hide this chat\'s items">Fold</button>';
   const detail = (tokens.length || forceAll || forceAllActive) && show
     ? '<tr class="cmt-row" data-ck="' + esc(r.convKey) + '"><td colspan="6">' + askBlock(r, all, tokens) + "</td></tr>"
@@ -1476,20 +1513,30 @@ function buildGlobalChronologicalIndex() {
   // invalidate per-chat indexes at the same boundary. Otherwise they stay cached.
   currentChatNavIndexCache.clear();
   globalChronologicalIndexGeneration++;
+  currentBagNavIndexCache.clear();
   const entries = [];
   let seq = 0;
   const sourceMaps = [asksByConv, recycleAsks];
   const seen = new Set();
+  nodeByNid.clear();
   sourceMaps.forEach(function (map) {
     map.forEach(function (list, convKey) {
       (list || []).forEach(function (c) {
-        const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
+        const askKind = askNidPrefix(c);
+        const askNid = askKind + "-" + (c.recordKey || c.localIndex);
+        if (askNid && !nodeByNid.has(askNid)) {
+          nodeByNid.set(askNid, { node: c, kind: askKind, convKey: String(convKey) });
+        }
         if (showAskNode(c) && !seen.has(askNid)) {
           seen.add(askNid);
           entries.push({ nid: askNid, ts: Number(c.ts) || 0, seq: seq++ });
         }
         (c.answers || []).forEach(function (a) {
-          const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
+          const answerKind = answerNidPrefix(a);
+          const ansNid = answerKind + "-" + (a.recordKey || a.localIndex);
+          if (ansNid && !nodeByNid.has(ansNid)) {
+            nodeByNid.set(ansNid, { node: a, kind: answerKind, convKey: String(convKey) });
+          }
           if (showAnsNode(a) && !seen.has(ansNid)) {
             seen.add(ansNid);
             entries.push({ nid: ansNid, ts: Number(a.ts) || 0, seq: seq++ });
@@ -1552,8 +1599,8 @@ function getExistingTimeNavigationItems() {
     // --- PLATFORM / PLATFILTER RESTRICTION ---
     const ck = el.dataset.ck || findConvForNid(nid);
     const session = findStatusSession(ck);
-    if (session && !chatMatchesBag(session)) {
-      return; // Skip items outside the current bag's platform/platfilters
+    if (session && (!chatMatchesBag(session) || isChatHiddenByAnyBag(session))) {
+      return; // Skip items outside the current bag or hidden by any bag
     }
     // -----------------------------------------
 
@@ -1928,7 +1975,7 @@ async function refreshDateTimeHead() {
     await loadAsksIndex();
     const q = $("q").value;
     const source = filter === "recycle" ? recycleChats : rows;
-    matched = source.filter(r => matchRow(r, q));
+    matched = source.filter(r => !isChatHiddenByAnyBag(r) && matchRow(r, q));
     const tokens = parseSearch(q).tokens;
     renderDateTimeWindow(selectedNid, false);
     // Fixed-list mode intentionally does not compensate for sliding-window batches.
@@ -1973,12 +2020,18 @@ function clearItemSelection() {
 }
 
 function findConvForNid(nid) {
-  // 1. Check DOM first if visible
-  const el = document.querySelector('.ptt-node[data-nid="' + CSS.escape(nid) + '"][data-ck], tr.item-row[data-nid="' + CSS.escape(nid) + '"][data-ck]');
-  if (el && el.dataset.ck) return el.dataset.ck;
+  nid = String(nid || "");
+  if (!nid) return null;
 
-  // 2. Use our direct lookup map (no guesswork)
-  if (nidToConvKey.has(nid)) return nidToConvKey.get(nid);
+  // 1. A visible DOM copy is authoritative and cheapest when available.
+  const el = document.querySelector('.ptt-node[data-nid="' + CSS.escape(nid) + '"][data-ck], tr.item-row[data-nid="' + CSS.escape(nid) + '"][data-ck]');
+  if (el && el.dataset.ck) return String(el.dataset.ck);
+
+  // 2. Prefer the direct maps. nodeByNid is populated alongside the global
+  // chronological index and avoids a full asks/answers scan for each NID.
+  if (nidToConvKey.has(nid)) return String(nidToConvKey.get(nid));
+  const entry = nodeByNid.get(nid);
+  if (entry && entry.convKey != null) return String(entry.convKey);
 
   return null;
 }
@@ -2042,6 +2095,7 @@ function selectItemByNid(nid, scroll = false, scrollMode = "center") {
     const revealHead = scrollMode === "head" && textLength >= 240;
 const wrap = el.closest(".listwrap") || document.querySelector(".listwrap");
  //scrollItemFirstLineToCenter(el);
+ //el.scrollIntoView({ block: "start", inline: "nearest", behavior: "smooth" });
  scrollItemFirstLineToCenterTempMarker(el);
    if (0) if (revealHead) {
       // Positive offset places the item this many pixels below the top of
@@ -2059,7 +2113,7 @@ const wrap = el.closest(".listwrap") || document.querySelector(".listwrap");
         wrap.scrollTo({ top: targetTop, behavior: "smooth" });
       } else {
         //el.scrollIntoView({ block: "start", inline: "nearest", behavior: "smooth" });
-        scrollItemFirstLineToCenter(el);
+        //scrollItemFirstLineToCenter(el);
       }
     } else {
     
@@ -2068,7 +2122,7 @@ const wrap = el.closest(".listwrap") || document.querySelector(".listwrap");
     //    inline: "nearest",
     //    behavior: "smooth"
     //  });
-    scrollItemFirstLineToCenter(el);
+   // scrollItemFirstLineToCenter(el);
     
     }
   }
@@ -2410,7 +2464,7 @@ function seek(q) {
   paintTokenBar(parsed.tokens);
   const source = filter === "recycle" ? recycleChats : rows;
   if (!globalNidByIndex.size) buildGlobalChronologicalIndex();
-  matched = source.filter(function (r) { return matchRow(r, q); });
+  matched = source.filter(function (r) { return !isChatHiddenByAnyBag(r) && matchRow(r, q); });
   if ((isNewQuery && parsed.tokens.length) || forceAll) matched.forEach(function (r) { openChats.add(r.convKey); });
   hitList = [];
   if (parsed.tokens.length || forceAll) matched.forEach(function (r) { collectHits(r, parsed.tokens); });
@@ -2430,12 +2484,18 @@ function seek(q) {
     keepExisting = !forceAll  
    if (keepExisting) {
     const allowed = new Set(matched.map(function (r) { return String(r.convKey); }));
+    const hiddenCks = new Set(source.filter(isChatHiddenByAnyBag).map(function (r) { return String(r.convKey); }));
     titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
       const ck = String(row.dataset.ck || "");
       renderedCks.add(ck);
       const inBag = allowed.has(ck);
-      row.hidden = false ;
+      const hiddenByBag = hiddenCks.has(ck);
+      row.hidden = hiddenByBag;
       const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
+      if (hiddenByBag) {
+        if (detail) detail.hidden = true;
+        return;
+      }
       if (!inBag) {
         if (detail) detail.hidden = false;
       } else if (detail) {
@@ -2702,6 +2762,9 @@ async function loadLazy() {
     rows = await getAll();
     updateLockAllTitlesButton();
     await loadRecycle();
+    // Refresh both the chronological indexes and the direct NID lookup after
+    // the main and recycle collections have been loaded.
+    buildGlobalChronologicalIndex();
     seek($("q").value);
     $("status").textContent = rows.length
       ? (shown + " of " + matched.length + " shown")
@@ -2821,9 +2884,56 @@ function refreshChatTitle(ck, title) {
     else td.appendChild(document.createTextNode(title));
   });
 }
+document.addEventListener("click", function (e) {
+
+  
+  
+
+  const btn = e.target.closest(".chat-clear-dom");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  clearChatDom(btn.dataset.ck || "");
+  $("status").textContent = "Cleared DOM for chat " + (btn.dataset.ck || "");
+});
+
+function clearChatDom(ck) {
+  if (!ck) return;
+  const titlePane = $("titleView");
+  if (titlePane) {
+    const detail = titlePane.querySelector('tr.cmt-row[data-ck="' + CSS.escape(String(ck)) + '"]');
+    if (detail) detail.remove();
+  }
+  const datePane = $("dateTimeView");
+  if (datePane) {
+    datePane.querySelectorAll('[data-ck="' + CSS.escape(String(ck)) + '"]').forEach(function (el) {
+      if (el.classList.contains("ptt-node") || el.classList.contains("cmt-row") || el.classList.contains("banner")) el.remove();
+    });
+  }
+  openChats.delete(String(ck));
+  chatUnfoldModes.delete(String(ck));
+}
+
+
+
 
 // Delegate from the document so Read more / Show less works in both panes.
 document.addEventListener("click", function (e) {
+//document.addEventListener("mousedown", function (e) {
+	
+	
+  if (1) {
+  	  const itemRow = e.target.closest("tr.item-row");
+  if (itemRow && itemRow.dataset.nid) {
+      e.preventDefault();
+    e.stopPropagation();
+    //hitNavFresh = 1;
+    selectItemByNid(itemRow.dataset.nid, false);
+    return;
+  }
+  }
+	
+	
   const titleEdit = e.target.closest("button[data-title-edit][data-ck]");
   if (titleEdit) {
     e.preventDefault();
@@ -2971,9 +3081,14 @@ prependActionRecordToNonEmptyPane(actionEntry);
     if (!dotsBtn) return;
     const rk = dotsBtn.dataset.rk || "";
     if (rk.indexOf("recycle:") === 0) return;
-    chrome.runtime.sendMessage({ type: "recycle-node", recordKey: rk, kind: dotsBtn.dataset.kind }, function () {
+    const nid = dotsBtn.dataset.nid || "";
+    const kind = dotsBtn.dataset.kind || "ask";
+    // Immediate local removal from asksByConv / recycleAsks and DOM
+    removeAskFromMemory(rk, kind, nid);
+    removeItemDom(nid);
+    chrome.runtime.sendMessage({ type: "recycle-node", recordKey: rk, kind: kind }, function () {
       void chrome.runtime.lastError;
-      loadLazy();
+      // no full reload; memory + DOM already updated
     });
     return;
   }
@@ -3014,31 +3129,71 @@ prependActionRecordToNonEmptyPane(actionEntry);
     selectItemByNid(pttNode.dataset.nid, false);
     return;
   }
-  const itemRow = e.target.closest("tr.item-row");
-  if (itemRow && itemRow.dataset.nid) {
-    hitNavFresh = 1;
-    selectItemByNid(itemRow.dataset.nid, false);
-    return;
+
+  
+function removeAskFromMemory(recordKey, kind, nid) {
+  const maps = [asksByConv, recycleAsks];
+  for (const map of maps) {
+    for (const [ck, list] of map) {
+      if (!Array.isArray(list)) continue;
+      if (kind === "answer") {
+        for (const ask of list) {
+          if (Array.isArray(ask.answers)) {
+            const before = ask.answers.length;
+            ask.answers = ask.answers.filter(function (a) {
+              return a.recordKey !== recordKey && (answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)) !== nid;
+            });
+            if (ask.answers.length !== before) map.set(ck, list);
+          }
+        }
+      } else {
+        const next = list.filter(function (a) {
+          return a.recordKey !== recordKey && (askNidPrefix(a) + "-" + (a.recordKey || a.localIndex)) !== nid;
+        });
+        if (next.length !== list.length) map.set(ck, next);
+      }
+    }
   }
-  const unfoldAllBtn = e.target.closest(".chat-unfold-all");
+  if (nid) {
+    searchHitNids.delete(String(nid));
+    nidToConvKey.delete(String(nid));
+    nodeByNid.delete(String(nid));
+  }
+}
+
+function removeItemDom(nid) {
+  if (!nid) return;
+  document.querySelectorAll('[data-nid="' + CSS.escape(String(nid)) + '"]').forEach(function (el) {
+    el.remove();
+  });
+}
+
+
+const unfoldAllBtn = e.target.closest(".chat-unfold-all");
   if (unfoldAllBtn) {
     e.preventDefault();
     e.stopPropagation();
     const ck = String(unfoldAllBtn.dataset.ck || "");
     if (!ck) return;
-    openChats.add(ck);
+    
+    
+        openChats.add(ck);
     chatUnfoldModes.set(ck, "all");
-    const bar = document.querySelector('#titleView tr[data-id][data-ck="' + CSS.escape(ck) + '"]');
-    let detail = bar && bar.nextElementSibling;
-    if (!detail || !detail.classList.contains("cmt-row") || String(detail.dataset.ck || "") !== ck) {
-      const session = matched.find(function (r) { return String(r.convKey) === ck; }) || sessionForConversationKey(ck);
-      if (bar && session) {
-        const tokens = parseSearch($("q").value).tokens;
-        bar.insertAdjacentHTML("afterend", '<tr class="cmt-row" data-ck="' + esc(ck) + '"><td colspan="6">' + askBlock(session, viewAsks(ck), tokens) + "</td></tr>");
+
+    // do not use chatItemOrder / its cache
+    const asks = viewAsks(ck) || [];
+    const tokens = parseSearch($("q").value).tokens;
+    asks.forEach(function (c) {
+      const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
+      ensureTitleNidRendered(askNid, tokens);
+      (c.answers || []).forEach(function (a) {
+        const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
+        ensureTitleNidRendered(ansNid, tokens);
         dirtyflag1 = true;
-      }
-    }
-    applyChatItemVisibility(ck, true);
+      });
+    });
+
+    // still un-hide the detail
     const shown = document.querySelector('#titleView tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
     if (shown) {
       shown.hidden = false;
@@ -3049,6 +3204,9 @@ prependActionRecordToNonEmptyPane(actionEntry);
     }
     return;
   }
+  
+  
+  
   const unfoldExistingBtn = e.target.closest(".chat-unfold-existing");
   if (unfoldExistingBtn) {
     e.preventDefault();
@@ -3246,7 +3404,24 @@ prependActionRecordToNonEmptyPane(actionEntry);
   document.querySelectorAll("#titleView tr[data-id], #dateTimeView tr[data-id]").forEach(function (x) {
     x.classList.toggle("sel", Number(x.dataset.id) === selectedId);
   });
+  
+  if (0) {
+  	  const itemRow = e.target.closest("tr.item-row");
+  if (itemRow && itemRow.dataset.nid) {
+      e.preventDefault();
+    e.stopPropagation();
+    hitNavFresh = 1;
+    selectItemByNid(itemRow.dataset.nid, false);
+    return;
+  }
+  }
+  
+  
+  
 });
+//end of click big
+//end of "click" big
+
 
 $("hitBody").addEventListener("click", function (e) {
   const tr = e.target.closest("tr[data-hi]");
@@ -3417,8 +3592,17 @@ function goToGlobalIndex(goAll) {
 
 
 function owningConversationKeyForNid(nid) {
+  nid = String(nid || "");
+  if (!nid) return null;
+
   const mapped = findConvForNid(nid);
   if (mapped != null) return String(mapped);
+
+  // Keep the legacy scan only as a compatibility fallback for records that
+  // have not yet entered either direct lookup map.
+  const entry = nodeByNid.get(nid);
+  if (entry && entry.convKey != null) return String(entry.convKey);
+
   const hit = findByNid(nid);
   if (!hit) return null;
   const maps = [asksByConv, recycleAsks];
@@ -3640,29 +3824,63 @@ function applyChatItemVisibility(ck, createMissing, preserveExisting) {
   syncDatePaneGroupVisibility();
 }
 
+function flatTitleNodeHtml(entry, nid, convKey, tokens) {
+  if (!entry || !entry.node) return "";
+  const node = entry.node;
+  const kind = entry.kind;
+  const isAnswer = kind === "ans" || kind === "seo";
+  const isLiveMessage = kind === "onMsg";
+  const isSeen = kind === "sei" || kind === "seo";
+  const localIndex = node.localIndex == null ? "?" : node.localIndex;
+  const tag = isAnswer
+    ? (isSeen ? "seo#" : "ans#") + localIndex
+    : (isLiveMessage ? "onMsg#" : isSeen ? "sei#" : "ask#") + localIndex;
+  const text = node.text || "";
+  return pttNode({
+    nid: nid,
+    ts: node.ts,
+    ck: convKey,
+    tag: tag,
+    body: fmtTs(node.ts) + "  " + text,
+    bodyPrefix: fmtTs(node.ts) + "  ",
+    foldText: text,
+    tokens: tokens || [],
+    kidsHtml: "",
+    open: false,
+    liked: nodeLiked(node),
+    titlePane: true,
+    recordKey: node.recordKey || "",
+    storeKind: isAnswer ? "answer" : (isLiveMessage ? "onMsg" : "ask"),
+    editText: text
+  });
+}
+
 function ensureTitleNidRendered(nid, tokens) {
-    //dirtyflag1 = false;
-    //console.log("in begin of   ensureTitleNidRendered :    "  ,nid, tokens   );
+  nid = String(nid || "");
   const titleBody = $("titleView");
+  if (!titleBody) return false;
+
   const already = titleBody.querySelector('[data-nid="' + CSS.escape(nid) + '"]');
   if (already) { already.hidden = false; return true; }
-  
-  
-  
-   dirtyflag1 = true;
-   //alert ("  in  ensureTitleNidRendered dirtyflag1 = true;");
-  const hit = findByNid(nid);
-  const ck = owningConversationKeyForNid(nid);
-  if (!hit || !ck) return false;
+
+  // Build the direct lookup on first use. Thereafter this function does not
+  // call findByNid() or scan the ask/answer collections.
+  if (globalChronologicalIndexGeneration === 0) buildGlobalChronologicalIndex();
+  const entry = nodeByNid.get(nid);
+  if (!entry || !entry.node) return false;
+  const ck = String(entry.convKey || "");
+  if (!ck) return false;
+
+  dirtyflag1 = true;
   const session = sessionForConversationKey(ck);
   if (!session) return false;
 
   // Navigation may materialize an item, but must not change the user's
   // per-chat folded/unfolded choice. Keep openChats as the source of truth.
   let sessionRow = Array.from(titleBody.querySelectorAll('tr[data-id][data-ck]'))
-    .find(el => String(el.dataset.ck) === String(ck));
+    .find(el => String(el.dataset.ck) === ck);
   if (!sessionRow) {
-    const sessionIndex = matched.findIndex(r => String(r.convKey) === String(ck));
+    const sessionIndex = matched.findIndex(r => String(r.convKey) === ck);
     const nextSession = Array.from(titleBody.querySelectorAll('tr[data-id][data-ck]')).find(function (el) {
       const idx = matched.findIndex(r => String(r.convKey) === String(el.dataset.ck));
       return sessionIndex >= 0 && idx > sessionIndex;
@@ -3670,63 +3888,44 @@ function ensureTitleNidRendered(nid, tokens) {
     if (nextSession) nextSession.insertAdjacentHTML("beforebegin", rowHtml(session));
     else titleBody.insertAdjacentHTML("beforeend", rowHtml(session));
     sessionRow = Array.from(titleBody.querySelectorAll('tr[data-id][data-ck]'))
-      .find(el => String(el.dataset.ck) === String(ck));
+      .find(el => String(el.dataset.ck) === ck);
   }
   if (!sessionRow) return false;
 
   let detail = sessionRow.nextElementSibling;
-  if (!detail || !detail.classList.contains("cmt-row") || String(detail.dataset.ck) !== String(ck)) {
+  if (!detail || !detail.classList.contains("cmt-row") || String(detail.dataset.ck) !== ck) {
     sessionRow.insertAdjacentHTML("afterend",
       '<tr class="cmt-row" data-ck="' + esc(ck) + '" data-navigation-materialized="1"><td colspan="6"><div class="ptt-tree"></div></td></tr>');
     detail = sessionRow.nextElementSibling;
   }
   if (!detail) return false;
-  // A newly materialized detail row follows the existing fold state. If the
-  // row already existed, preserve its current visibility rather than revealing it.
   if (detail.dataset.navigationMaterialized === "1") {
-    detail.hidden = !openChats.has(String(ck));
+    detail.hidden = !openChats.has(ck);
     delete detail.dataset.navigationMaterialized;
   }
+
   const cell = detail.querySelector("td");
   if (!cell) return false;
 
-  const chooseTree = function (forLive) {
-    let trees = Array.from(cell.querySelectorAll(".ptt-tree"));
-    if (!trees.length) {
-      cell.insertAdjacentHTML("beforeend", '<div class="ptt-tree"></div>');
-      trees = Array.from(cell.querySelectorAll(".ptt-tree"));
-    }
-    return forLive ? trees[0] : trees[trees.length - 1];
-  };
-
-  // For an answer, make sure its parent ask is rendered first.
-  if (hit.kind === "answer") {
-    const parent = hit.parent;
-    const parentNid = askNidPrefix(parent) + "-" + (parent.recordKey || parent.localIndex);
-    let parentEl = titleBody.querySelector('[data-nid="' + CSS.escape(parentNid) + '"]');
-    if (!parentEl) {
-      const parentTree = chooseTree(false);
-      insertNidTimestampOrdered(parentTree, nodeHtmlFor(parentNid, ck, []), parent.ts);
-      parentEl = titleBody.querySelector('[data-nid="' + CSS.escape(parentNid) + '"]');
-    }
-    if (!parentEl) return false;
-    let kids = parentEl.querySelector(":scope > .ptt-kids");
-    if (!kids) {
-      parentEl.insertAdjacentHTML("beforeend", '<div class="ptt-kids"></div>');
-      kids = parentEl.querySelector(":scope > .ptt-kids");
-    }
-    if (!kids) return false;
-    // Do not change the parent's answer-fold state merely to materialize a
-    // navigation target. The target can remain inside a folded subtree.
-    insertNidTimestampOrdered(kids, nodeHtmlFor(nid, ck, []), hit.node.ts);
-    const row = parentEl.querySelector(":scope > .ptt-row");
-    if (row && !row.querySelector('.ptt-tog[data-side="R"]')) {
-      row.insertAdjacentHTML("beforeend", '<button type="button" class="ptt-tog" data-side="R">' + (kids.hidden ? '+' : '−') + '</button>');
-    }
-  } else {
-    const tree = chooseTree(hit.kind === "onMsg");
-    insertNidTimestampOrdered(tree, nodeHtmlFor(nid, ck, []), hit.node.ts);
+  // All item types share one tree. If an older render left multiple trees,
+  // consolidate their top-level nodes into the first tree before inserting.
+  let tree = cell.querySelector(".ptt-tree");
+  if (!tree) {
+    cell.insertAdjacentHTML("beforeend", '<div class="ptt-tree"></div>');
+    tree = cell.querySelector(".ptt-tree");
   }
+  if (!tree) return false;
+  Array.from(cell.querySelectorAll(".ptt-tree")).slice(1).forEach(function (extraTree) {
+    Array.from(extraTree.children).filter(el => el.classList.contains("ptt-node")).forEach(function (node) {
+      insertNidTimestampOrdered(tree, node.outerHTML, node.dataset.ts);
+      node.remove();
+    });
+    extraTree.remove();
+  });
+
+  const html = flatTitleNodeHtml(entry, nid, ck, tokens || []);
+  if (!html) return false;
+  insertNidTimestampOrdered(tree, html, entry.node.ts);
   return !!titleBody.querySelector('[data-nid="' + CSS.escape(nid) + '"]');
 }
 
@@ -3860,7 +4059,7 @@ async function navigateGlobalOffset2(offset, directionLabel) {
       if (!nid) continue;
       const ck = findConvForNid(nid) || owningConversationKeyForNid(nid);
       const session = findStatusSession(ck);
-      if (session && chatMatchesBag(session)) {
+      if (session && chatMatchesBag(session) && !isChatHiddenByAnyBag(session)) {
         allowedEntries.push({ index: i, nid: String(nid) });
       }
     }
@@ -3955,27 +4154,75 @@ async function navigateGlobalOffset(offset, directionLabel) {  try {
       : "Go Prev M requires a negative m.";
     return;
   }
-  const requestedIndex = currentIndex + offset;
-  if (requestedIndex < 1 || requestedIndex > globalNidByIndex.size) {
-    $("status").textContent = "Target index " + requestedIndex + " is outside the global index range (1–" + globalNidByIndex.size + ").";
+  // Build the navigable sequence by omitting every chat hidden by a bag.
+  // Resolve visibility once per conversation, not once per item: doing a
+  // session-array search and hidden-bag test for every NID was needlessly
+  // expensive on large histories.
+  const visibleConvKeys = new Set();
+  const sessionByConvKey = new Map();
+  [matched, rows, recycleChats].forEach(function (pool) {
+    (pool || []).forEach(function (session) {
+      if (!session || session.convKey == null) return;
+      const ck = String(session.convKey);
+      if (!sessionByConvKey.has(ck)) sessionByConvKey.set(ck, session);
+    });
+  });
+  sessionByConvKey.forEach(function (session, ck) {
+    if (!isChatHiddenByAnyBag(session)) visibleConvKeys.add(ck);
+  });
+
+  const allowedEntries = [];
+  for (let idx = 1; idx <= globalNidByIndex.size; idx++) {
+    const nid = globalNidByIndex.get(idx);
+    if (!nid) continue;
+    const entry = nodeByNid.get(String(nid));
+    const ck = (entry && entry.convKey != null)
+      ? String(entry.convKey)
+      : (findConvForNid(nid) || owningConversationKeyForNid(nid));
+    if (ck != null && visibleConvKeys.has(String(ck))) {
+      allowedEntries.push({ globalIndex: idx, nid: String(nid) });
+    }
+  }
+  if (!allowedEntries.length) {
+    $("status").textContent = "No globally navigable items remain; all matching chats may be hidden.";
     return;
   }
 
-  let targetNid = globalNidByIndex.get(requestedIndex);
-  if (!targetNid) {
-    $("status").textContent = "Could not resolve target global index " + requestedIndex + ".";
+  let currentPos = allowedEntries.findIndex(function (entry) { return entry.nid === currentNid; });
+  if (currentPos < 0) {
+    // If the selected item itself is hidden, anchor on the visible item on
+    // the opposite side of the requested movement so m/n lands on the next
+    // visible item rather than accidentally skipping it.
+    if (offset > 0) {
+      currentPos = -1;
+      for (let pos = 0; pos < allowedEntries.length; pos++) {
+        if (allowedEntries[pos].globalIndex <= currentIndex) currentPos = pos;
+        else break;
+      }
+    } else {
+      currentPos = allowedEntries.length;
+      for (let pos = 0; pos < allowedEntries.length; pos++) {
+        if (allowedEntries[pos].globalIndex >= currentIndex) { currentPos = pos; break; }
+      }
+    }
+  }
+  const targetPos = currentPos + offset;
+  if (targetPos < 0 || targetPos >= allowedEntries.length) {
+    $("status").textContent = directionLabel === "next"
+      ? "Reached the end of globally visible items."
+      : "Reached the beginning of globally visible items.";
     return;
   }
-  // Navigation reveals accumulate: each visited item stays visible until the
-  // user explicitly changes a fold/unfold or Hit/All display control.
-  const low = Math.min(currentIndex, requestedIndex);
-  const high = Math.max(currentIndex, requestedIndex);
+
+  const targetEntry = allowedEntries[targetPos];
+  const targetNid = targetEntry.nid;
+  const targetGlobalIndex = targetEntry.globalIndex;
+  // Navigation reveals accumulate, but hidden-bag items are not included in
+  // the stride or in the intervening reveal range.
+  const lowPos = Math.min(currentPos, targetPos);
+  const highPos = Math.max(currentPos, targetPos);
   const tokens = parseSearch($("q").value).tokens;
-  const intervalNidsForBoth = [];
-  for (let idx = low; idx <= high; idx++) {
-    const nid = globalNidByIndex.get(idx);
-    if (nid) intervalNidsForBoth.push(String(nid));
-  }
+  const intervalNidsForBoth = allowedEntries.slice(lowPos, highPos + 1).map(function (entry) { return entry.nid; });
   pinNavigationNids(intervalNidsForBoth);
   // Keep both panes in sync. A hidden existing node must be unhidden, not skipped.
   intervalNidsForBoth.forEach(function (nid) {
@@ -3996,7 +4243,7 @@ async function navigateGlobalOffset(offset, directionLabel) {  try {
     });
     const hasRenderedNodes = !!tbody.querySelector('.ptt-node[data-nid]');
     $("empty").hidden = hasRenderedNodes;
-    $("status").textContent = "Inserted " + renderedInterval + " interval item(s); global indexes " + low + "–" + high + ".";
+    $("status").textContent = "Inserted " + renderedInterval + " visible interval item(s); selected global index " + targetGlobalIndex + ".";
     requestAnimationFrame(function () { selectItemByNid(targetNid, true, "head"); });
     
     
@@ -4012,14 +4259,12 @@ async function navigateGlobalOffset(offset, directionLabel) {  try {
   // whole chat as unfolded. Explicit fold/unfold or Hit/All controls clear it.
   let rendered = 0;
   const intervalNids = [];
-  for (let idx = low; idx <= high; idx++) {
-    const nid = globalNidByIndex.get(idx);
-    if (!nid) continue;
+  intervalNidsForBoth.forEach(function (nid) {
     if (ensureTitleNidRendered(nid, tokens)) {
       rendered++;
       intervalNids.push(String(nid));
     }
-  }
+  });
   // Reveal each item after all interval nodes have been materialized, so each
   // target can be located in its final timestamp-ordered position. Reveals
   // persist because temporarilyRevealNavigationTarget preserves prior reveals.
@@ -4027,7 +4272,7 @@ async function navigateGlobalOffset(offset, directionLabel) {  try {
     temporarilyRevealNavigationTarget(nid);
   });
   if (!ensureTitleNidRendered(targetNid, tokens)) {
-    $("status").textContent = "Could not render target item #" + requestedIndex + ".";
+    $("status").textContent = "Could not render target item at global index " + targetGlobalIndex + ".";
     return;
   }
   requestAnimationFrame(function () {
@@ -4048,12 +4293,12 @@ async function navigateGlobalOffset(offset, directionLabel) {  try {
       
       const retried = selectItemByNid(targetNid, true, "head");
       $("status").textContent = retried
-        ? "Recovered title-pane target #" + requestedIndex + " after refreshing its rendered node."
-        : "Could not focus title-pane target #" + requestedIndex + " (NID " + targetNid + "). Try Refresh, then navigate again.";
+        ? "Recovered title-pane target at global index " + targetGlobalIndex + " after refreshing its rendered node."
+        : "Could not focus title-pane target at global index " + targetGlobalIndex + " (NID " + targetNid + "). Try Refresh, then navigate again.";
       return;
     }
-    $("status").textContent = "Rendered " + rendered + " indexed item(s) across global indexes " +
-      low + "–" + high + "; selected #" + requestedIndex + " (NID " + targetNid + ").";
+    $("status").textContent = "Rendered " + rendered + " globally visible item(s); selected global index " +
+      targetGlobalIndex + " (NID " + targetNid + ").";
   });
 
 
@@ -4071,6 +4316,85 @@ async function navigateGlobalOffset(offset, directionLabel) {  try {
 }
 
 }
+
+function currentBagChronologicalIndex() {
+  const bagKey = String(filter || "all");
+  const cached = currentBagNavIndexCache.get(bagKey);
+  if (cached && cached.generation === globalChronologicalIndexGeneration) return cached;
+
+  // Build directly from the conversations/items in the active bag. This does
+  // not consult globalNidByIndex/globalIndexByNid, just as P/Q does not.
+  const source = filter === "recycle" ? recycleChats : rows;
+  const entries = [];
+  const seen = new Set();
+  let seq = 0;
+  const seenChats = new Set();
+
+  for (const session of (source || [])) {
+    const convKey = String(session && session.convKey != null ? session.convKey : "");
+    if (!convKey || seenChats.has(convKey) || !chatMatchesBag(session) || isChatHiddenByAnyBag(session)) continue;
+    seenChats.add(convKey);
+
+    const list = viewAsks(convKey);
+    for (const ask of list) {
+      const askNid = askNidPrefix(ask) + "-" + (ask.recordKey || ask.localIndex);
+      if (showAskNode(ask) && (filter !== "favorites" || nodeLiked(ask)) && !seen.has(askNid)) {
+        seen.add(askNid);
+        entries.push({ nid: String(askNid), ts: Number(ask.ts) || 0, seq: seq++ });
+      }
+      for (const answer of (ask.answers || [])) {
+        const answerNid = answerNidPrefix(answer) + "-" + (answer.recordKey || answer.localIndex);
+        if (showAnsNode(answer) && (filter !== "favorites" || nodeLiked(answer)) && !seen.has(answerNid)) {
+          seen.add(answerNid);
+          entries.push({ nid: String(answerNid), ts: Number(answer.ts) || 0, seq: seq++ });
+        }
+      }
+    }
+  }
+
+  entries.sort(function (a, b) {
+    return a.ts - b.ts || a.seq - b.seq || a.nid.localeCompare(b.nid);
+  });
+  const nids = entries.map(function (entry) { return entry.nid; });
+  const positionByNid = new Map();
+  nids.forEach(function (nid, position) { positionByNid.set(nid, position); });
+  const result = {
+    bagKey: bagKey,
+    generation: globalChronologicalIndexGeneration,
+    nids: nids,
+    positionByNid: positionByNid
+  };
+  currentBagNavIndexCache.set(bagKey, result);
+  return result;
+}
+
+async function navigateCurrentBagOffset(step, directionLabel) {
+  cancelPendingExistingTimeSliderNavigation();
+  if (!Number.isInteger(step) || step <= 0) {
+    $("status").textContent = "Enter a positive integer step.";
+    return;
+  }
+  if (!selectedNid) {
+    $("status").textContent = "Select an item in the current bag first.";
+    return;
+  }
+
+  const startNid = String(selectedNid);
+  let bagIndex = currentBagChronologicalIndex();
+  let startPosition = bagIndex.positionByNid.get(startNid);
+  if (startPosition == null) {
+    // Refresh only the bag-local index once; do not fall back to global indexes.
+    currentBagNavIndexCache.delete(String(filter || "all"));
+    bagIndex = currentBagChronologicalIndex();
+    startPosition = bagIndex.positionByNid.get(startNid);
+  }
+  if (startPosition == null) {
+    $("status").textContent = "The selected item is not in the current bag's navigation index.";
+    return;
+  }
+  return navigateCurrentChatOffsetFromIndex(bagIndex, startPosition, step, directionLabel, "current-bag");
+}
+
 
 function currentChatChronologicalIndex(convKey) {
   const key = String(convKey == null ? "" : convKey);
@@ -4247,11 +4571,39 @@ function bindGlobalOffsetControls() {
         if (dirtyflag1)  updateExistingTimeNavSlider();
     if (dirtyflag1) dirtyflag1 = false; 
   });
+  const goNextBagUBtn = $("goNextBagUBtn");
+  if (goNextBagUBtn) goNextBagUBtn.addEventListener("click", function () {
+    const input = $("goNextBagUOffset");
+    const raw = input ? input.value.trim() : "";
+    const u = Number(raw);
+    if (!raw || !Number.isInteger(u) || u <= 0) {
+      $("status").textContent = "Enter a positive integer u for Bag Go Next.";
+      return;
+    }
+    navigateCurrentBagOffset(u, "next");
+    if (dirtyflag1) updateExistingTimeNavSlider();
+    if (dirtyflag1) dirtyflag1 = false;
+  });
+  const goPrevBagvBtn = $("goPrevBagvBtn");
+  if (goPrevBagvBtn) goPrevBagvBtn.addEventListener("click", function () {
+    const input = $("goPrevBagVOffset");
+    const raw = input ? input.value.trim() : "";
+    const v = Number(raw);
+    if (!raw || !Number.isInteger(v) || v <= 0) {
+      $("status").textContent = "Enter a positive integer v for Bag Go Prev.";
+      return;
+    }
+    navigateCurrentBagOffset(v, "prev");
+    if (dirtyflag1) updateExistingTimeNavSlider();
+    if (dirtyflag1) dirtyflag1 = false;
+  });
   [
     ["goNextGlobalOffset", "goNextGlobalBtn"],
     ["goPrevGlobalOffset", "goPrevGlobalBtn"],
     ["goNextOffset", "goNextPBtn"],
-    ["goPrevOffset", "goPrevQBtn"]
+    ["goPrevOffset", "goPrevQBtn"],
+    ["goNextBagUOffset", "goNextBagUBtn"],
+    ["goPrevBagVOffset", "goPrevBagvBtn"]
   ].forEach(function (pair) {
     $(pair[0]).addEventListener("keydown", function (e) { if (e.key === "Enter") $(pair[1]).click(); });
   });
@@ -4616,7 +4968,7 @@ function applyBagFilter() {
   // but only for bag/time rules (after you have removed search filtering from matchRow)
   const q = $("q") ? $("q").value : "";
   const source = filter === "recycle" ? recycleChats : rows;
-  const matchedNow = source.filter(function (r) { return matchRow(r, q); });
+  const matchedNow = source.filter(function (r) { return !isChatHiddenByAnyBag(r) && matchRow(r, q); });
   const allowed = new Set(matchedNow.map(function (r) { return String(r.convKey); }));
 
   titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
@@ -4631,7 +4983,26 @@ function applyBagFilter() {
 if (0) document.querySelector(".side").addEventListener("click", function (e) {
    applyBagFilter( );
    })
+document.querySelector(".side").addEventListener("click", function (e) {
+  if (e.target.closest(".bag-hide-toggle")) {
+    e.stopPropagation();
+  }
+});
+document.querySelector(".side").addEventListener("change", function (e) {
+  const toggle = e.target.closest(".bag-hide-toggle");
+  if (!toggle) return;
+  const bagEl = toggle.closest("[data-filter]");
+  if (!bagEl) return;
+  const bagId = String(bagEl.dataset.filter || "");
+  if (toggle.checked) hiddenBagIds.add(bagId);
+  else hiddenBagIds.delete(bagId);
+  currentBagNavIndexCache.clear();
+  chrome.storage.local.set({ hiddenBagIds: Array.from(hiddenBagIds) });
+  // Re-run the active search so newly hidden chats disappear immediately.
+  seek($("q").value);
+});
 if (1) document.querySelector(".side").addEventListener("click", function (e) {
+  if (e.target.closest(".bag-hide-toggle")) return;
   const el = e.target.closest("[data-filter]");
   if (!el) return;
   document.querySelectorAll(".side [data-filter]").forEach(function (x) { x.classList.remove("on"); });
@@ -4647,7 +5018,7 @@ if (filter === "actions") {
   }
 
   hideActionPane();
-  applyBagFilter();
+  //applyBagFilter();
   
   
   //seek("");
@@ -4660,10 +5031,10 @@ if (filter === "actions") {
   titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
     const ck = String(row.dataset.ck || "");
     const r = byKey.get(ck);
-    const inBag = r ? chatMatchesBag(r) : false;
+    const inBag = r ? (chatMatchesBag(r) && !isChatHiddenByAnyBag(r)) : false;
     row.hidden = !inBag;
           const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-      if (detail) detail.hidden = !inBag;
+      if (detail) detail.hidden = !inBag || !openChats.has(ck);
     
 
     
@@ -4801,6 +5172,8 @@ function clearExistingKeepHits() {
 
 $("reloadBtn").onclick = function () { clearExistingKeepHits(); };
 $("clearAllBtn").onclick = function () {
+const wrap = document.querySelector(".listwrap");
+if (wrap) wrap.scrollTop = 0;
   $("q").value = "";
   searchHitNids.clear();
   navigationPinnedNids.clear();  //added this 
@@ -5036,10 +5409,40 @@ function bindTimeBox(which) {
 bindTimeBox("from");
 bindTimeBox("to");
 
-void initializeUiStateAndLoad();
-
+// Declared before initialization because the initial search pass can run
+// before the asynchronous sidebar settings read completes.
 let sideRoutes = [];
+let hiddenBagIds = new Set();
 let sideTarget = null;
+
+void initializeUiStateAndLoad();
+function paintBagHideToggles() {
+  if (!document.getElementById("bagHideToggleStyle")) {
+    const style = document.createElement("style");
+    style.id = "bagHideToggleStyle";
+    style.textContent = ".side-tab-panel [data-filter]{display:flex;align-items:center;gap:5px}.side-tab-panel .bag-hide-toggle{width:13px;height:13px;flex:0 0 13px;margin:0;cursor:pointer}.side-tab-panel .bag-name{min-width:0;flex:1}";
+    document.head.appendChild(style);
+  }
+  document.querySelectorAll(".side [data-filter]").forEach(function (el) {
+    const bagId = String(el.dataset.filter || "");
+    if (bagId === "actions") return;
+    let toggle = el.querySelector(".bag-hide-toggle");
+    if (!toggle) {
+      const name = document.createElement("span");
+      name.className = "bag-name";
+      name.textContent = el.textContent.trim();
+      toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.className = "bag-hide-toggle";
+      toggle.title = "Hide chats matched by this bag from search results and global m/n navigation";
+      toggle.setAttribute("aria-label", "Hide chats matched by " + name.textContent);
+      el.textContent = "";
+      el.appendChild(toggle);
+      el.appendChild(name);
+    }
+    toggle.checked = hiddenBagIds.has(bagId);
+  });
+}
 function paintSideRoutes() {
   document.querySelectorAll(".side .extra-route").forEach((el) => el.remove());
   const side = document.querySelector(".side-current-items");
@@ -5053,10 +5456,15 @@ function paintSideRoutes() {
     if (filter === item.id) div.classList.add("on");
     side.appendChild(div);
   });
+  paintBagHideToggles();
 }
-chrome.storage.local.get("sideRoutes", function (bag) {
+chrome.storage.local.get(["sideRoutes", "hiddenBagIds"], function (bag) {
   sideRoutes = Array.isArray(bag.sideRoutes) ? bag.sideRoutes : [];
+  hiddenBagIds = new Set(Array.isArray(bag.hiddenBagIds) ? bag.hiddenBagIds.map(String) : []);
+  currentBagNavIndexCache.clear();
   paintSideRoutes();
+  // The first data load may have searched before these preferences arrived.
+  if (Array.isArray(rows) && rows.length) seek($("q").value);
 });
 
 // Export/import only user-created sidebar items (sideRoutes). Built-in filters
@@ -5117,6 +5525,10 @@ $("sideFileInput").addEventListener("change", async function (e) {
       });
     });
     sideRoutes = clean;
+    const builtInBagIds = new Set(["all", "chatgpt", "gemini", "grok", "favorites", "recycle"]);
+    const validCustomBagIds = new Set(clean.map(function (item) { return item.id; }));
+    hiddenBagIds = new Set(Array.from(hiddenBagIds).filter(function (id) { return builtInBagIds.has(id) || validCustomBagIds.has(id); }));
+    chrome.storage.local.set({ hiddenBagIds: Array.from(hiddenBagIds) });
     if (filter !== "all" && !["chatgpt", "gemini", "grok", "favorites", "recycle"].includes(filter) && !sideRoutes.some(function (item) { return item.id === filter; })) {
       filter = "all";
       document.querySelectorAll(".side [data-filter]").forEach(function (el) {
@@ -5395,26 +5807,43 @@ function parseChatUrl(raw) {
 if ($("sideManualChat")) {
   $("sideManualChat").addEventListener("click", async function () {
     $("sideMenu").hidden = true;
-    const url = prompt("Paste chat URL (e.g. https://chatgpt.com/c/....):");
-    if (!url || !url.trim()) return;
-    const parsed = parseChatUrl(url);
-    if (!parsed) {
-      alert("Could not parse platform / conversation id from that URL.");
-      return;
-    }
-    const title = prompt("Optional title (leave empty to use the id):", "") || "";
+    const raw = prompt("Paste chat URL (e.g. https://chatgpt.com/c/....):");
+    if (!raw || !raw.trim()) return;
+    
+    
+    const bagId = (sideTarget && sideTarget.dataset.filter) || "";
+    
+    let parsed = parseChatUrl(raw);
+let platform, conversationId, title, url;
+
+if (parsed && parsed.platform && parsed.conversationId) {
+  platform = parsed.platform;
+  conversationId = parsed.conversationId;
+  title = /* optional second prompt or parsed title */ raw;
+  url = parsed.url;
+} else {
+  // fallback: bag’s platform + whole input as title
+  if (!bagId || ["all", "favorites", "recycle"].includes(bagId)) {
+    alert("Right-click a platform bag (chatgpt / grok / gemini / a custom route) first.");
+    return;
+  }
+  platform = bagId;
+  conversationId = "manual-" + Date.now();   // satisfies the non-empty / not-"pending" check
+  title = raw.trim();
+  url = "";
+}
     try {
       const res = await chrome.runtime.sendMessage({
-        type: "log-ask",
-        platform: parsed.platform,
-        conversationId: parsed.conversationId,
-        url: parsed.url,
-        title: title.trim() || parsed.conversationId,
-        text: "",
-        ts: Date.now()
+  type: "log-ask",
+  platform,
+  conversationId,
+  url,
+  title,
+  text: "",
+  ts: Date.now()
       });
       if (!res || res.error) throw new Error((res && res.error) || "failed");
-      $("status").textContent = "Added chat " + parsed.platform + " / " + parsed.conversationId;
+      $("status").textContent = "Added chat " + platform + " / " + conversationId;
       await loadLazy();
     } catch (err) {
       alert("Failed to add chat: " + err.message);
@@ -5459,8 +5888,10 @@ document.addEventListener("click", async function (e) {
 
 $("sideDelete").addEventListener("click", function () {
   if (!sideTarget) return;
-  sideRoutes = sideRoutes.filter((x) => x.id !== sideTarget.dataset.filter);
-  chrome.storage.local.set({ sideRoutes: sideRoutes });
+  const deletedBagId = sideTarget.dataset.filter;
+  sideRoutes = sideRoutes.filter((x) => x.id !== deletedBagId);
+  hiddenBagIds.delete(String(deletedBagId));
+  chrome.storage.local.set({ sideRoutes: sideRoutes, hiddenBagIds: Array.from(hiddenBagIds) });
   paintSideRoutes();
 });
 
@@ -5784,6 +6215,7 @@ chrome.storage.local.get({ offsetH: 0, offsetM: 0, offsetS: 0 }).then(function (
 
 
 function appendUnrevealedForBag(limit) {
+  // Deliberate exception: hidden chats remain eligible for explicit fill-holes loading.
   const titleBody = document.getElementById("titleView");
   if (!titleBody) return;
 
@@ -5811,6 +6243,7 @@ function appendUnrevealedForBag(limit) {
 
 
 function fillHolesInChatBars(limit) {
+  // Deliberate exception: do not apply isChatHiddenByAnyBag() here.
   const titleBody = document.getElementById("titleView");
   if (!titleBody) return;
 
@@ -6759,6 +7192,8 @@ function upsertAskLive(ask) {
   list.push(ask);
   list.sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
   asksByConv.set(ask.convKey, list);
+  const nid = askNidPrefix(ask) + "-" + (ask.recordKey || ask.localIndex);
+  nodeByNid.set(String(nid), { node: ask, kind: askNidPrefix(ask), convKey: String(ask.convKey) });
 }
 
 function moveChatBarToTop(ck) {

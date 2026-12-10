@@ -514,13 +514,13 @@ function ancestorTermMatches_new(el, rawTerm) {
         u.hash = "";
         
         //console.log( "calling logask() in enter path, text is : "    + text+'     logask enter',"enter");
-        if (1) logAsk(loggedText+'     logask enter',"enter");
+        logAsk(loggedText+'     logask enter',"enter");
         //jcxn
-        console.log( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
+       if (flags.flag3) console.log( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
         
         
         
-        if (!convId) chrome.runtime.sendMessage({
+       if (0) if (!convId) chrome.runtime.sendMessage({
           type: "log-ask",
           platform: hit.id,
           conversationId: convId||u.pathname,
@@ -635,9 +635,11 @@ if (flags.flag2) {
          
           const u = new URL(location.href);
            const convId = getConversationId();
-              console.log ( "content.js:  op click path "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
         u.hash = "";
-        chrome.runtime.sendMessage({
+        
+          logAsk(loggedText+'     op click path',"extra");
+            if (flags.flag3)   console.log ( "content.js:  op click path "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
+        if (0) chrome.runtime.sendMessage({
           type: "log-ask",
           platform: hit.id,
           conversationId: convId||u.pathname,
@@ -942,7 +944,8 @@ if (flags.flag2) {
 
 
   if (1)  window.addEventListener("message", (e) => {
-  if (!flags.flag3) return;
+  if (1) return;
+  //if (!flags.flag3) return;
 
  //e.data.source !== "ai-chat-logger"
   if (e.source !== window || !e.data || e.data.source !== "ai-chat-logger") return;
@@ -1636,7 +1639,7 @@ function getConversationId_lastpart() {
       postLog(id, text, now, account, source);
       return;
     }
-    console.log ("in logAsk()" ,text,  now, account,  now,  source || "unknown")
+    //if (flags.flag3) console.log ("in logAsk() line before heldAsks.push  , " ,text,  now, account,  now,  source || "unknown")
     heldAsks.push({ text, ts: now, account, at: now, source: source || "unknown" });
   }
 
