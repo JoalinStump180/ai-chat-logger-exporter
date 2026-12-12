@@ -160,6 +160,9 @@
     .ptt-edit-actions { display: flex; flex-direction: row; gap: 6px; margin-top: 4px; }
     .ptt-jump { outline: 2px solid #06c; }
     .listwrap { flex: 1; overflow: auto; min-height: 140px; }
+    .listwrap {
+    overflow-anchor: none;
+}
     .main { position: relative; }
     #thfavPane { display: none; position: absolute; inset: 0; z-index: 6; border-top: 2px solid #8b0000; overflow: auto; background: #fffef8; }
     !#thfavPane.on { display: block; }
@@ -335,6 +338,7 @@ document.getElementById('toggleStatusBar').addEventListener('change', function (
 <button id="globalGoAllBtn" title="Unfold the target chat session, then jump to the indexed item">Go All</button>
 <input id="timePointInput" placeholder="2026-11-15 12:00" style="width:140px" />
 <button id="goTimePointBtn" type="button">Go timepoint</button>
+<button id="goTimePointBagBtn" type="button" title="Jump to the closest timepoint within the current bag only">Go timepoint bag</button>
 <button id="foldAllChatsBtn" title="Fold every chat session in the current result" type="button">Fold all chats</button>
 <button id="reloadBtn">Refresh</button>
 <span class="spacer"></span>

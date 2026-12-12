@@ -28,7 +28,17 @@ document.getElementById('toggleStatusBar').addEventListener('change', function (
   });
 })();
 
+let isLastActionPhysical = false;
+let lastPhysicalWheelDirection = 0;
+let lastPhysicalWheelTime = 0;
 
+const listwrap = document.querySelector(".listwrap");
+
+listwrap.addEventListener("wheel", function (e) {
+    isLastActionPhysical = true;
+    lastPhysicalWheelDirection = Math.sign(e.deltaY);
+    lastPhysicalWheelTime = Date.now();
+}, { passive: true });
 
 let lasttotal=10000;
 let lastsorteditems=[];
@@ -143,6 +153,9 @@ const UI_STATE_STORE = "uiState";
 let uiStateDbPromise = null;
 
 let isScrollFetching = false;
+let isScrollFetching2 = false;
+let isScrollFetching3 = false;
+let isScrollFetching4 = false;
 let scrollFetchGuardDepth = 0;
 
 function beginScrollFetchGuard() {
@@ -386,10 +399,11 @@ async function readCalendarIndexedStore(storeName, indexName, range) {
 }
 async function loadSettings() {
   const bag = await chrome.storage.local.get({
-    explorerFromValue: "", explorerToValue: ""
+    explorerFromValue: "", explorerToValue: "", explorerTimePointValue: ""
   });
   if ($("fromBox")) $("fromBox").value = bag.explorerFromValue || "";
   if ($("toBox")) $("toBox").value = bag.explorerToValue || "";
+  if ($("timePointInput")) $("timePointInput").value = bag.explorerTimePointValue || "";
   return bag;
 }
 async function getAll() {
@@ -4690,7 +4704,7 @@ bindGlobalOffsetControls();
         if (dirtyflag1)  dirtyflag1 = false;
 })();
 
-$("globalGotoBtn").addEventListener("click", function () { 
+if (0) $("globalGotoBtn").addEventListener("click", function () { 
 const newest = globalNidByIndex.get(globalNidByIndex.size);
   if (newest) {
     selectedNid = newest;
@@ -4701,6 +4715,48 @@ const newest = globalNidByIndex.get(globalNidByIndex.size);
     selectItemByNid(newest, true, "head");
   }
  });
+ 
+ 
+ 
+ 
+$("globalGotoBtn").addEventListener("click", function () {
+  cancelPendingExistingTimeSliderNavigation();
+
+  // Build/get the chronological index for the CURRENT bag only.
+  const bagIndex = currentBagChronologicalIndex();
+
+  if (!bagIndex.nids.length) {
+    $("status").textContent = "No items in the current bag.";
+    return;
+  }
+
+  // Last entry = newest item in the current bag.
+  const newest = bagIndex.nids[bagIndex.nids.length - 1];
+
+  selectedNid = newest;
+
+  const tokens = parseSearch($("q").value).tokens;
+
+  // Materialize and reveal the target item.
+  ensureTitleNidRendered(newest, tokens);
+  ensureDateTimeNidRendered(newest, tokens);
+
+  revealChat(findConvForNid(newest));
+
+  if (middleMode === "item") {
+    renderDateTimeWindow(newest, true, "head");
+  } else {
+    selectItemByNid(newest, true, "head");
+  }
+
+  $("status").textContent =
+    "Jumped to newest item in current bag: " + newest;
+});
+
+ 
+ 
+ 
+ 
 if (0) $("globalGotoBtn").addEventListener("click", function () { 
 if (!globalNidByIndex.size) buildGlobalChronologicalIndex();
 dirtyflag1 = true;
@@ -4983,12 +5039,12 @@ function applyBagFilter() {
 if (0) document.querySelector(".side").addEventListener("click", function (e) {
    applyBagFilter( );
    })
-document.querySelector(".side").addEventListener("click", function (e) {
+if (1) document.querySelector(".side").addEventListener("click", function (e) {
   if (e.target.closest(".bag-hide-toggle")) {
     e.stopPropagation();
   }
 });
-document.querySelector(".side").addEventListener("change", function (e) {
+if (1) document.querySelector(".side").addEventListener("change", function (e) {
   const toggle = e.target.closest(".bag-hide-toggle");
   if (!toggle) return;
   const bagEl = toggle.closest("[data-filter]");
@@ -5002,6 +5058,9 @@ document.querySelector(".side").addEventListener("change", function (e) {
   seek($("q").value);
 });
 if (1) document.querySelector(".side").addEventListener("click", function (e) {
+  //e.preventDefault();
+   //isScrollFetching2 = true;
+   isLastActionPhysical = false;
   if (e.target.closest(".bag-hide-toggle")) return;
   const el = e.target.closest("[data-filter]");
   if (!el) return;
@@ -5009,7 +5068,7 @@ if (1) document.querySelector(".side").addEventListener("click", function (e) {
   el.classList.add("on");
   filter = el.dataset.filter;
   
-  
+ 
   // --- ADD THIS LINE TO RE-SYNC HITS AND NAVIGATION STATE ON BAG SWITCH ---
 //seek($("q").value);
 if (filter === "actions") {
@@ -5024,6 +5083,7 @@ if (filter === "actions") {
   //seek("");
   
   // Bag click only: hide other chat bars + details, reveal own. No seek, no rebuild.
+
   const titleBody = $("titleView");
   if (!titleBody) return;
   const source = filter === "recycle" ? recycleChats : rows;
@@ -5036,11 +5096,12 @@ if (filter === "actions") {
           const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
       if (detail) detail.hidden = !inBag || !openChats.has(ck);
     
-
-    
-    
-    
   });
+  
+
+  
+  
+  
   // Keep lower pane in sync when a search is active
   const parsed = parseSearch($("q").value);
   if (parsed.tokens.length) {
@@ -5059,7 +5120,7 @@ if (filter === "actions") {
   if (filter === "favorites") showFavPane(); else hideFavPane();
   
      
-
+  isScrollFetching2 = false;
   
 });
 
@@ -5896,10 +5957,15 @@ $("sideDelete").addEventListener("click", function () {
 });
 
 document.querySelector(".listwrap").addEventListener("scroll", function (e) {
+    if (!isLastActionPhysical) return;
+    if (isScrollFetching) return;
+    if (isScrollFetching2) return;
+    if (isScrollFetching3) return;
+    if (isScrollFetching4) return;
+    console.log ("explorer3.js ;  .listwrap scroll listener is entered, phy/1/2/3/4 is ",isLastActionPhysical, isScrollFetching,isScrollFetching2,isScrollFetching3,isScrollFetching4 );
   const el = e.target;
   
   if (middleMode === "item") {
-    if (isScrollFetching) return;
 
     const scrollPercentage = (el.scrollTop + el.clientHeight) / el.scrollHeight;
     
@@ -6326,6 +6392,16 @@ if (0) $("goTimePointBtn").addEventListener("click", function () {
   const input = $("timePointInput");
   if (!input) return;
 
+  function saveValue() {
+    try {
+      chrome.storage.local.set({ explorerTimePointValue: String(input.value || "") });
+    } catch (_) {}
+  }
+
+  // Persist both typed/pasted edits and changes made by the mouse wheel.
+  input.addEventListener("input", saveValue);
+  input.addEventListener("change", saveValue);
+
   function fmt(ts) {
     const d = new Date(ts);
     const p = function (n) { return String(n).padStart(2, "0"); };
@@ -6339,6 +6415,7 @@ if (0) $("goTimePointBtn").addEventListener("click", function () {
     if (!Number.isFinite(base)) base = Date.now();
     const step = e.deltaY > 0 ? -3600000 : 3600000;   // down = -1h, up = +1h
     input.value = fmt(base + step);
+    saveValue();
   }, { passive: false });
 })();
 
@@ -6372,6 +6449,63 @@ $("goTimePointBtn").addEventListener("click", function () {
   selectItemByNid(bestNid, true, "head");
   selectedNid = bestNid;
   $("status").textContent = "Closest item to " + raw + ": " + bestNid + ".";
+});
+
+// Search the active bag only; the existing Go timepoint button remains global.
+$("goTimePointBagBtn").addEventListener("click", function () {
+  cancelPendingExistingTimeSliderNavigation();
+
+  const raw = ($("timePointInput").value || "").trim();
+  const target = Date.parse(raw.replace(" ", "T"));
+  if (!Number.isFinite(target)) {
+    $("status").textContent = "Enter a time like 2026-11-15 12:00.";
+    return;
+  }
+
+  if (!globalNidByIndex.size) buildGlobalChronologicalIndex();
+  const bagIndex = currentBagChronologicalIndex();
+  if (!bagIndex.nids.length) {
+    $("status").textContent = "No items in the current bag.";
+    return;
+  }
+
+  const bagNids = bagIndex.positionByNid;
+  const candidates = timeIndex.filter(function (entry) {
+    return bagNids.has(entry.nid);
+  });
+  if (!candidates.length) {
+    $("status").textContent = "No timestamped items in the current bag.";
+    return;
+  }
+
+  // timeIndex is chronological, so binary-search the nearest item in this bag.
+  let lo = 0;
+  let hi = candidates.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (candidates[mid].ts < target) lo = mid + 1;
+    else hi = mid;
+  }
+
+  const next = candidates[lo];
+  const prev = candidates[lo - 1];
+  const best = !prev ? next :
+    ((target - prev.ts) <= (next.ts - target) ? prev : next);
+  const bestNid = best.nid;
+
+  const tokens = parseSearch($("q").value).tokens;
+  ensureTitleNidRendered(bestNid, tokens);
+  ensureDateTimeNidRendered(bestNid, tokens);
+  revealChat(findConvForNid(bestNid));
+  selectedNid = bestNid;
+  if (middleMode === "item") {
+    renderDateTimeWindow(bestNid, true, "head");
+  } else {
+    selectItemByNid(bestNid, true, "head");
+  }
+
+  $("status").textContent = "Closest item in current bag to " + raw + ": " +
+    bestNid + " (" + Math.round(Math.abs(best.ts - target) / 1000) + "s off).";
 });
 
 
