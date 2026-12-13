@@ -1,14 +1,19 @@
 chatgpt.com:
 
-onMsg:https://chatgpt.com
-onMsg:https://www.chatgpt.com
-//platfilter:route-1791374972739
-addlog:dragdrop  downloadfile
+        onMsg:https://chatgpt.com
+        onMsg:https://www.chatgpt.com
+        //platfilter:route-1791374972739
+        addlog:dragdrop  downloadfile
 
 
 youtube.com:
 
-onMsg:https://www.youtube.com
-onMsg:https://youtube.com
-bldiv:comment
-addlog:  link-click
+        onMsg:https://www.youtube.com
+        onMsg:https://youtube.com
+        bldiv:comment
+        addlog:  link-click
+
+
+kimi.com:
+        onMsg:https://www.kimi.com
+        sendbtnidentitydiv_kw_and:send button
