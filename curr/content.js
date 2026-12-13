@@ -375,6 +375,20 @@ if (0)  document.addEventListener("paste", (e) => {
       let whiteAncestorTerms = parseAncestorFilterTerms("wldiv");
       let blackAncestorTerms = parseAncestorFilterTerms("bldiv");
 
+      // sendbtnidentitydiv_kw_and:<kw1> <kw2> ...
+      // Multiple lines allowed: AND within a line, OR across lines.
+      function parseSendBtnIdentityDivKwAnd() {
+        const groups = [];
+        for (const rawLine of String(hit && hit.text || "").split(/\r?\n/)) {
+          const m = rawLine.trim().match(/^sendbtnidentitydiv_kw_and\s*:\s*(.*)$/i);
+          if (!m) continue;
+          const kws = m[1].toLowerCase().split(/\s+/).filter(Boolean);
+          if (kws.length) groups.push(kws);
+        }
+        return groups;
+      }
+      let sendBtnIdentityDivKwGroups = parseSendBtnIdentityDivKwAnd();
+
       // Keep this already-open page in sync when sideRoutes / wldiv / bldiv
       // are edited in chrome.storage.local. No page refresh is needed.
       chrome.storage.onChanged.addListener((changes, area) => {
@@ -385,6 +399,7 @@ if (0)  document.addEventListener("paste", (e) => {
         hit = findRouteHit(latestRules);
         whiteAncestorTerms = parseAncestorFilterTerms("wldiv");
         blackAncestorTerms = parseAncestorFilterTerms("bldiv");
+        sendBtnIdentityDivKwGroups = parseSendBtnIdentityDivKwAnd();
       });
       
       
@@ -468,6 +483,18 @@ function ancestorTermMatches_new(el, rawTerm) {
         if (blackAncestorTerms.some((term) => ancestorTermMatches(el, term))) return false;
        // if (whiteAncestorTerms.length && !whiteAncestorTerms.some((term) => ancestorTermMatches(el, term))) return false;
         return true;
+      }
+
+      // sendbtnidentitydiv_kw_and: the click qualifies as a "send" when ANY div on the
+      // click's composed path has a className containing ALL keywords of ANY directive line.
+      function matchesSendBtnIdentityDiv(e) {
+        if (!sendBtnIdentityDivKwGroups.length) return false;
+        const path = e.composedPath ? e.composedPath() : [e.target];
+        return path.some((node) => {
+          if (!(node instanceof HTMLDivElement)) return false;
+          const cls = typeof node.className === "string" ? node.className.toLowerCase() : "";
+          return !!cls && sendBtnIdentityDivKwGroups.some((kws) => kws.every((kw) => cls.includes(kw)));
+        });
       }
     if (flags.flag1) alert("this only appears for 3rd site: hit's val is " + (hit.text || ""));
  
@@ -555,6 +582,7 @@ function ancestorTermMatches_new(el, rawTerm) {
     //  : [e.target];
 
   let isSend = false;
+  let sendTrigger = "";
 
    isSend = path.some((el) => {
   if (!(el instanceof Element)) return false;
@@ -597,12 +625,18 @@ function ancestorTermMatches_new(el, rawTerm) {
 
   return matched;
 });
+
+  if (!isSend && matchesSendBtnIdentityDiv(e)) {
+    isSend = true;
+    sendTrigger = "divkw";
+  }
  
     //const bag = await chrome.storage.local.get(["flag1", "flag2", "flag3"]);
  
 
   if (!isSend)   if (flags.flag1) alert ("[DEBUG] Not a Send-button click in 3rd site");
   if (!isSend)   return;
+  if (flags.flag1 && sendTrigger === "divkw") alert("[DEBUG] 3rd site: send triggered via sendbtnidentitydiv_kw_and rule");
   
 
   const liveComposer = findComposer();
