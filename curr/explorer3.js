@@ -716,6 +716,43 @@ function chatMatchesBagForId(r, bagId) {
   }
   return false;
 }
+// Names of the custom sidebar bags that contain this chat.
+function bagNamesFor(r) {
+  if (!r) return "";
+  return (sideRoutes || [])
+    .filter(function (b) { return b.id !== "actions" && chatMatchesBagForId(r, b.id); })
+    .map(function (b) { return b.name; })
+    .join(", ");
+}
+// Site column text: platform plus bag names. A raw "route-..." platform is hidden
+// when its bag name is shown instead.
+function siteCellText(r) {
+  const names = bagNamesFor(r);
+  const platform = String((r && r.platform) || "");
+  const isRouteId = (sideRoutes || []).some(function (b) { return b.id === platform; });
+  if (!names) return platform;
+  return isRouteId || !platform ? "[" + names + "]" : platform + " [" + names + "]";
+}
+function siteCellHtml(r) {
+  return '<span class="site-bags" data-ck="' + esc(r.convKey) + '">' + esc(siteCellText(r)) + "</span>";
+}
+function itemBagHtml(ck, chat) {
+  const names = bagNamesFor(chat);
+  return '<span class="item-bags" data-ck="' + esc(ck) + '">' + (names ? " [" + esc(names) + "]" : "") + "</span>";
+}
+// Update already-rendered rows and items after bags load or change.
+function refreshBagNames() {
+  document.querySelectorAll(".site-bags[data-ck], .item-bags[data-ck]").forEach(function (el) {
+    const chat = findStatusSession(el.dataset.ck);
+    if (!chat) return;
+    if (el.classList.contains("site-bags")) el.textContent = siteCellText(chat);
+    else {
+      const names = bagNamesFor(chat);
+      el.textContent = names ? " [" + names + "]" : "";
+    }
+  });
+}
+
 function chatMatchesBag(r) {
   return chatMatchesBagForId(r, filter);
 }
@@ -1100,7 +1137,7 @@ function pttNode(opts) {
   const chatMeta = '<div class="ptt-chat-meta">' + esc(chatUpdated) + '  ' + esc(chatTitle) + '</div>';
   const label = hitDotHtml(opts.nid) + star + '<span class="ptt-label-wrap">' + globalIndexLabel(opts.nid) + '<span class="ptt-tag">' + esc(opts.tag) + '</span>' +
     (opts.foldText !== undefined ? messageToggleHtml(opts.foldText, opts.nid, false, opts.ck, opts.tokens) : '') + '</span>';
-  const itemMeta = '<div class="ptt-item-meta">' + esc(opts.ts != null && Number(opts.ts) ? fmtTs(opts.ts) : "unknown item time") + '  ' + label + '</div>';
+  const itemMeta = '<div class="ptt-item-meta">' + esc(opts.ts != null && Number(opts.ts) ? fmtTs(opts.ts) : "unknown item time") + '  ' + label + itemBagHtml(opts.ck, chat) + '</div>';
   const bodyHtml = opts.foldText !== undefined
     ? messageContentHtml(opts.foldText, opts.tokens, opts.nid, false, opts.ck, !!opts.titlePane)
     : highlightText(opts.body, opts.tokens);
@@ -1513,7 +1550,7 @@ function rowHtml(r) {
     ? '<tr class="cmt-row" data-ck="' + esc(r.convKey) + '"><td colspan="6">' + askBlock(r, all, tokens) + "</td></tr>"
     : "";
   return '<tr data-id="' + r.id + '" data-ck="' + esc(r.convKey) + '" class="' + (r.id === selectedId ? "sel" : "") + '">' +
-    "<td>" + esc(fmtTs(rowTs(r))) + "</td><td>" + esc(r.platform) + "</td>" +
+    "<td>" + esc(fmtTs(rowTs(r))) + "</td><td>" + siteCellHtml(r) + "</td>" +
     '<td title="' + esc(r.title) + '">' + chatBtns + ansFold +
       '<span class="chat-title-controls"><button type="button" class="chat-title-edit" data-title-edit="1" data-ck="' + esc(r.convKey) + '" title="Edit this conversation title">Edit</button>' +
       '<label class="chat-title-lock-label" title="Prevent platform sync from replacing this title"><input class="chat-title-lock" type="checkbox" data-title-lock="1" data-ck="' + esc(r.convKey) + '"' + (r.titleLocked ? ' checked' : '') + '>Lock</label></span>' +
@@ -1788,7 +1825,7 @@ function groupItems(items) {
 
 function bannerRowHtml(session) {
   return '<tr class="banner' + (session.id === selectedId ? " sel" : "") + '" data-id="' + session.id + '" data-ck="' + esc(session.convKey) + '">' +
-    "<td>" + esc(fmtTs(rowTs(session))) + "</td><td>" + esc(session.platform) + "</td>" +
+    "<td>" + esc(fmtTs(rowTs(session))) + "</td><td>" + siteCellHtml(session) + "</td>" +
     '<td title="' + esc(session.title) + '"><b>' + esc(session.title || "(no title)") + "</b>" +
       '<span class="chat-title-controls"><button type="button" class="chat-title-edit" data-title-edit="1" data-ck="' + esc(session.convKey) + '" title="Edit this conversation title">Edit</button>' +
       '<label class="chat-title-lock-label" title="Prevent platform sync from replacing this title"><input class="chat-title-lock" type="checkbox" data-title-lock="1" data-ck="' + esc(session.convKey) + '"' + (session.titleLocked ? ' checked' : '') + '>Lock</label></span></td>' +
@@ -4331,14 +4368,32 @@ async function navigateGlobalOffset(offset, directionLabel) {  try {
 
 }
 
-function currentBagChronologicalIndex() {
-  const bagKey = String(filter || "all");
+// The bag that owns a chat: the active tab if it is a real bag containing the
+// chat, else the first custom bag containing it, else the chat's platform.
+function bagIdForChat(convKey) {
+  const session = findStatusSession(convKey);
+  if (!session) return "";
+  const inRows = (rows || []).some(function (r) { return String(r.convKey) === String(convKey); });
+  if (!inRows) return "recycle";
+  const generic = ["all", "favorites", "recycle", "actions"];
+  if (generic.indexOf(filter) < 0 && chatMatchesBagForId(session, filter)) return filter;
+  const custom = (sideRoutes || []).find(function (b) {
+    return generic.indexOf(b.id) < 0 && chatMatchesBagForId(session, b.id);
+  });
+  return custom ? custom.id : String(session.platform || "");
+}
+
+// bagId defaults to the active sidebar tab. keepCk is a chat that stays in the
+// list even if a checked (hidden) bag would normally exclude it.
+function currentBagChronologicalIndex(bagId, keepCk) {
+  bagId = String(bagId || filter || "all");
+  const bagKey = bagId + "|" + (keepCk || "");
   const cached = currentBagNavIndexCache.get(bagKey);
   if (cached && cached.generation === globalChronologicalIndexGeneration) return cached;
 
   // Build directly from the conversations/items in the active bag. This does
   // not consult globalNidByIndex/globalIndexByNid, just as P/Q does not.
-  const source = filter === "recycle" ? recycleChats : rows;
+  const source = bagId === "recycle" ? recycleChats : rows;
   const entries = [];
   const seen = new Set();
   let seq = 0;
@@ -4346,19 +4401,20 @@ function currentBagChronologicalIndex() {
 
   for (const session of (source || [])) {
     const convKey = String(session && session.convKey != null ? session.convKey : "");
-    if (!convKey || seenChats.has(convKey) || !chatMatchesBag(session) || isChatHiddenByAnyBag(session)) continue;
+    if (!convKey || seenChats.has(convKey) || !chatMatchesBagForId(session, bagId) ||
+        (convKey !== keepCk && isChatHiddenByAnyBag(session))) continue;
     seenChats.add(convKey);
 
     const list = viewAsks(convKey);
     for (const ask of list) {
       const askNid = askNidPrefix(ask) + "-" + (ask.recordKey || ask.localIndex);
-      if (showAskNode(ask) && (filter !== "favorites" || nodeLiked(ask)) && !seen.has(askNid)) {
+      if (showAskNode(ask) && (bagId !== "favorites" || nodeLiked(ask)) && !seen.has(askNid)) {
         seen.add(askNid);
         entries.push({ nid: String(askNid), ts: Number(ask.ts) || 0, seq: seq++ });
       }
       for (const answer of (ask.answers || [])) {
         const answerNid = answerNidPrefix(answer) + "-" + (answer.recordKey || answer.localIndex);
-        if (showAnsNode(answer) && (filter !== "favorites" || nodeLiked(answer)) && !seen.has(answerNid)) {
+        if (showAnsNode(answer) && (bagId !== "favorites" || nodeLiked(answer)) && !seen.has(answerNid)) {
           seen.add(answerNid);
           entries.push({ nid: String(answerNid), ts: Number(answer.ts) || 0, seq: seq++ });
         }
@@ -4389,21 +4445,23 @@ async function navigateCurrentBagOffset(step, directionLabel) {
     return;
   }
   if (!selectedNid) {
-    $("status").textContent = "Select an item in the current bag first.";
+    $("status").textContent = "Select an item first.";
     return;
   }
 
   const startNid = String(selectedNid);
-  let bagIndex = currentBagChronologicalIndex();
-  let startPosition = bagIndex.positionByNid.get(startNid);
-  if (startPosition == null) {
-    // Refresh only the bag-local index once; do not fall back to global indexes.
-    currentBagNavIndexCache.delete(String(filter || "all"));
-    bagIndex = currentBagChronologicalIndex();
-    startPosition = bagIndex.positionByNid.get(startNid);
+  const convKey = String(findConvForNid(startNid) || owningConversationKeyForNid(startNid) || "");
+  const bagId = bagIdForChat(convKey);
+  if (!bagId) {
+    $("status").textContent = "Could not determine a bag for the selected item.";
+    return;
   }
+  // Always rebuild, so bag edits and new items are picked up.
+  currentBagNavIndexCache.delete(bagId + "|" + convKey);
+  const bagIndex = currentBagChronologicalIndex(bagId, convKey);
+  const startPosition = bagIndex.positionByNid.get(startNid);
   if (startPosition == null) {
-    $("status").textContent = "The selected item is not in the current bag's navigation index.";
+    $("status").textContent = "The selected item is not in its bag's navigation index (check the item-type checkboxes).";
     return;
   }
   return navigateCurrentChatOffsetFromIndex(bagIndex, startPosition, step, directionLabel, "current-bag");
@@ -4704,7 +4762,7 @@ bindGlobalOffsetControls();
         if (dirtyflag1)  dirtyflag1 = false;
 })();
 
-if (0) $("globalGotoBtn").addEventListener("click", function () { 
+if (0) $("bagNewestBtn").addEventListener("click", function () { 
 const newest = globalNidByIndex.get(globalNidByIndex.size);
   if (newest) {
     selectedNid = newest;
@@ -4719,7 +4777,7 @@ const newest = globalNidByIndex.get(globalNidByIndex.size);
  
  
  
-$("globalGotoBtn").addEventListener("click", function () {
+$("bagNewestBtn").addEventListener("click", function () {
   cancelPendingExistingTimeSliderNavigation();
 
   // Build/get the chronological index for the CURRENT bag only.
@@ -4757,7 +4815,7 @@ $("globalGotoBtn").addEventListener("click", function () {
  
  
  
-if (0) $("globalGotoBtn").addEventListener("click", function () { 
+if (0) $("bagNewestBtn").addEventListener("click", function () { 
 if (!globalNidByIndex.size) buildGlobalChronologicalIndex();
 dirtyflag1 = true;
   const newest = globalNidByIndex.get(globalNidByIndex.size);
@@ -5332,23 +5390,61 @@ $("fileInput").onchange = async function (e) {
   await loadLazy();
 };
 
-function bindColResize() {
-  document.querySelectorAll(".grip").forEach(function (g) {
-    g.addEventListener("mousedown", function (ev) {
-      ev.preventDefault();
-      const th = document.getElementById(g.dataset.col);
-      const startX = ev.clientX;
-      const startW = th.getBoundingClientRect().width;
-      function move(e) {
-        th.style.width = Math.max(80, startW + (e.clientX - startX)) + "px";
-      }
-      function up() {
-        document.removeEventListener("mousemove", move);
-        document.removeEventListener("mouseup", up);
-      }
-      document.addEventListener("mousemove", move);
-      document.addEventListener("mouseup", up);
+const COL_WIDTHS_KEY = "explorerColWidths";
+let colWidths = {};
+
+function applyColWidth(id, width) {
+  const th = $(id);
+  if (!th) return;
+  th.style.width = width + "px";
+  // Let the pane scroll sideways instead of squeezing the URL column to nothing.
+  if (id === "thTitle") {
+    let total = 0;
+    Array.from(th.parentNode.children).forEach(function (cell) {
+      total += parseFloat(cell.style.width) || 200;
     });
+    th.closest("table").style.minWidth = total + "px";
+  }
+}
+
+// Delegated: updateHeaderIndicators() rebuilds the Title header (and its grip),
+// so a listener attached to the grip itself would be lost.
+function bindColResize() {
+  let swallowClick = false;
+  document.addEventListener("mousedown", function (ev) {
+    const g = ev.target.closest && ev.target.closest(".grip");
+    if (!g || ev.button !== 0) return;
+    const id = g.dataset.col;
+    const th = $(id);
+    if (!th) return;
+    ev.preventDefault();
+    swallowClick = true;
+    const startX = ev.clientX;
+    const startW = th.getBoundingClientRect().width;
+    let width = 0;
+    function move(e) {
+      width = Math.round(Math.max(80, startW + (e.clientX - startX)));
+      applyColWidth(id, width);
+    }
+    function up() {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      // The click that follows a drag must not trigger the header's sort/jump.
+      setTimeout(function () { swallowClick = false; }, 0);
+      if (!width) return;
+      colWidths[id] = width;
+      chrome.storage.local.set({ [COL_WIDTHS_KEY]: colWidths });
+    }
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+  document.addEventListener("click", function (e) {
+    if (swallowClick) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+
+  chrome.storage.local.get(COL_WIDTHS_KEY, function (bag) {
+    colWidths = (bag && bag[COL_WIDTHS_KEY]) || {};
+    Object.keys(colWidths).forEach(function (id) { applyColWidth(id, colWidths[id]); });
   });
 }
 bindColResize();
@@ -5518,6 +5614,7 @@ function paintSideRoutes() {
     side.appendChild(div);
   });
   paintBagHideToggles();
+  refreshBagNames();
 }
 chrome.storage.local.get(["sideRoutes", "hiddenBagIds"], function (bag) {
   sideRoutes = Array.isArray(bag.sideRoutes) ? bag.sideRoutes : [];
@@ -5639,7 +5736,7 @@ function favBarHtml(session, withDetail) {
     ? '<tr class="cmt-row fav-detail" data-ck="' + esc(session.convKey) + '"><td colspan="6">' + favOnlyNodes(session) + "</td></tr>"
     : "";
   return '<tr data-id="' + session.id + '" data-ck="' + esc(session.convKey) + '" class="fav-bar">' +
-    "<td>" + esc(fmtTs(rowTs(session))) + "</td><td>" + esc(session.platform) + "</td>" +
+    "<td>" + esc(fmtTs(rowTs(session))) + "</td><td>" + siteCellHtml(session) + "</td>" +
     '<td><button type="button" class="unfoldfav" data-ck="' + esc(session.convKey) + '">unfoldfav</button>' +
     esc(session.title || "(untitled)") + "</td>" +
     '<td>' + esc(session.conversationId || session.url || "") + "</td>" +
@@ -5804,6 +5901,7 @@ $("routeSave").addEventListener("click", function () {
   if (!item) return;
   item.text = $("routeText").value;
   chrome.storage.local.set({ sideRoutes: sideRoutes });
+  refreshBagNames();
   $("routeBox").hidden = true;
 });
 $("routeClose").addEventListener("click", function () { $("routeBox").hidden = true; });
