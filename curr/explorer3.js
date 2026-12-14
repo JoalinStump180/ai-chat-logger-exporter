@@ -399,8 +399,15 @@ async function readCalendarIndexedStore(storeName, indexName, range) {
 }
 async function loadSettings() {
   const bag = await chrome.storage.local.get({
-    explorerFromValue: "", explorerToValue: "", explorerTimePointValue: ""
+    explorerFromValue: "", explorerToValue: "", explorerTimePointValue: "",
+    showOnMsg: false, showSei: false, showSeo: false, showAsk: false, showAns: false
   });
+  showOnMsg = !!bag.showOnMsg;
+  showSei = !!bag.showSei;
+  showSeo = !!bag.showSeo;
+  showAsk = !!bag.showAsk;
+  showAns = !!bag.showAns;
+  syncSourceFlags();
   if ($("fromBox")) $("fromBox").value = bag.explorerFromValue || "";
   if ($("toBox")) $("toBox").value = bag.explorerToValue || "";
   if ($("timePointInput")) $("timePointInput").value = bag.explorerTimePointValue || "";
@@ -437,40 +444,61 @@ async function getAll() {
   }
 }
 
-async function loadAsksIndex() {
-  asksByConv.clear();
-  const range = calendarRange();
+// Reads asks/answers inside the From/To range. A store that is not wanted is not read.
+async function readItems(range, wantAsks, wantAns) {
   const query = calendarKeyRange(range);
   let all = [];
-  try {
-    //all = await readCalendarIndexedStore(ASK_STORE, "byTs", range);
-    all = await readCalendarIndexedStore(ASK_STORE, "byTs",  { minTs: null, maxTs: null });
-  } catch (err) {
-    if (query.active) throw err;
+  if (wantAsks) {
+    try {
+      all = await readCalendarIndexedStore(ASK_STORE, "byTs", { minTs: null, maxTs: null });
+    } catch (err) {
+      if (query.active) throw err;
+    }
+    if (!all.length && !query.active) {
+      try { all = (await chrome.storage.local.get("asksCache")).asksCache || []; } catch (_) {}
+    }
+    if (!all.length && !query.active) {
+      try { all = ((await chrome.runtime.sendMessage({ type: "get-asks" })) || {}).rows || []; } catch (_) {}
+    }
+    all = all.filter(function (a) { return inCalendarRange(a.ts, range); });
   }
-  if (!all.length && !query.active) {
-    try { all = (await chrome.storage.local.get("asksCache")).asksCache || []; } catch (_) {}
+  let ans = [];
+  if (wantAns) {
+    try {
+      ans = await readCalendarIndexedStore(ANSWER_STORE, "byTs", range);
+    } catch (err) {
+      if (query.active) throw err;
+    }
+    if (!ans.length && !query.active) {
+      try { ans = (await chrome.storage.local.get("answersCache")).answersCache || []; } catch (_) {}
+    }
+    ans = ans.filter(function (a) { return inCalendarRange(a.ts, range); });
   }
-  if (!all.length && !query.active) {
-    try { all = ((await chrome.runtime.sendMessage({ type: "get-asks" })) || {}).rows || []; } catch (_) {}
-  }
-  all = all.filter(function (a) { return inCalendarRange(a.ts, range); });
-  for (const a of all) {
+  return { asks: all, answers: ans };
+}
+
+// Loads only the item types ticked in showOnMsg/showSei/showSeo/showAsk/showAns.
+// With none ticked, no asks or answers are read: only the chat info bars show.
+async function loadAsksIndex() {
+  asksByConv.clear();
+  const wantAsks = showOnMsg || showSei || showAsk;
+  const wantAns = showSeo || showAns;
+  if (!wantAsks && !wantAns) return;
+
+  // Answers hang under asks, so asks are read whenever answers are wanted.
+  const items = await readItems(calendarRange(), true, wantAns);
+  for (const a of items.asks) {
     a.answers = [];
     const list = asksByConv.get(a.convKey) || [];
     list.push(a);
     asksByConv.set(a.convKey, list);
   }
-  let ans = [];
-  try {
-    ans = await readCalendarIndexedStore(ANSWER_STORE, "byTs", range);
-  } catch (err) {
-    if (query.active) throw err;
+  // Number the asks before filtering, so item IDs don't depend on the boxes.
+  for (const list of asksByConv.values()) {
+    list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    list.forEach((c, i) => { if (!c.localIndex) c.localIndex = i + 1; });
   }
-  if (!ans.length && !query.active) {
-    try { ans = (await chrome.storage.local.get("answersCache")).answersCache || []; } catch (_) {}
-  }
-  ans = ans.filter(function (a) { return inCalendarRange(a.ts, range); });
+  const ans = items.answers.filter(showAnsNode);
   ans.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   for (const a of ans) {
     const list = asksByConv.get(a.convKey) || [];
@@ -484,10 +512,12 @@ async function loadAsksIndex() {
       parent.answers.push(a);
     }
   }
-  for (const list of asksByConv.values()) {
-    list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    list.forEach((c, i) => { if (!c.localIndex) c.localIndex = i + 1; });
-  }
+  // Drop unticked asks, keeping those that carry a loaded answer.
+  asksByConv.forEach(function (list, convKey) {
+    const kept = list.filter(function (ask) { return showAskNode(ask) || ask.answers.length > 0; });
+    if (kept.length) asksByConv.set(convKey, kept);
+    else asksByConv.delete(convKey);
+  });
 }
 
 const PAGE = 30;
@@ -2802,8 +2832,15 @@ async function loadRecycle() {
   recycleChats = Array.from(chats.values());
 }
 
-async function loadLazy() {
+// Loads run one at a time, so quick clicks on the boxes can't interleave.
+let loadChain = Promise.resolve();
+function loadLazy() {
+  loadChain = loadChain.then(loadLazyNow);
+  return loadChain;
+}
+async function loadLazyNow() {
   rows = []; matched = []; shown = 0;
+  renderedCks.clear();
   if ($("titleView")) $("titleView").innerHTML = "";
   if ($("dateTimeView")) $("dateTimeView").innerHTML = "";
   datetimeItems = []; dtStart = dtEnd = 0;
@@ -4438,6 +4475,8 @@ function currentBagChronologicalIndex(bagId, keepCk) {
   return result;
 }
 
+
+
 async function navigateCurrentBagOffset(step, directionLabel) {
   cancelPendingExistingTimeSliderNavigation();
   if (!Number.isInteger(step) || step <= 0) {
@@ -5195,7 +5234,7 @@ function bindCheck(id, labelId, apply, key) {
     const o = {};
     o[key] = box.checked;
     chrome.storage.local.set(o);
-    seek($("q").value);
+    loadLazy();
   });
   return paint;
 }
@@ -5299,7 +5338,7 @@ if (wrap) wrap.scrollTop = 0;
   renderedCks.clear();
   const body = $("titleView");
   if (body) {
-  //body.querySelectorAll("tr[data-id][data-ck]").forEach(row => row.remove());
+  body.querySelectorAll("tr[data-id][data-ck]").forEach(row => row.remove());
     body.querySelectorAll(".ptt-node[data-nid]").forEach(function (node) { node.remove(); });
     body.querySelectorAll("tr.cmt-row").forEach(function (detail) { detail.remove(); });
   }
@@ -5309,6 +5348,18 @@ if (wrap) wrap.scrollTop = 0;
   
   $("status").textContent = "Cleared search and existing items.";
 };
+
+
+
+
+
+
+
+
+
+
+
+
 $("delBtn").onclick = async function () {
   if (!selectedId) return;
   await chrome.runtime.sendMessage({ type: "delete-record", id: selectedId });
@@ -5316,20 +5367,44 @@ $("delBtn").onclick = async function () {
   await loadLazy();
 };
 
+// name-fromYYYYMMDD-HHMMSS---toYYYYMMDD-HHMMSS.json, taken from the From/To
+// boxes. A blank box falls back to the oldest/newest item in the export.
+function rangedExportName(base, payload) {
+  const range = calendarRange();
+  let first = null, last = null;
+  payload.asks.concat(payload.answers).forEach(function (item) {
+    const ts = Number(item && item.ts) || 0;
+    if (!ts) return;
+    if (first == null || ts < first) first = ts;
+    if (last == null || ts > last) last = ts;
+  });
+  function stamp(ms) {
+    if (ms == null) return "unknown";
+    const d = new Date(ms);
+    const p = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" +
+      p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+  return base + "-from" + stamp(range.minTs != null ? range.minTs : first) +
+    "---to" + stamp(range.maxTs != null ? range.maxTs : last) + ".json";
+}
+
 $("exportBtn").onclick = async function () {
-  const payload = { records: await getAll(), asks: [], answers: [] };
-  asksByConv.forEach(function (list) {
-    list.forEach(function (c) {
+  // Read the database directly: the page may hold only the ticked types.
+  const items = await readItems(calendarRange(), true, true);
+  const payload = {
+    records: await getAll(),
+    asks: items.asks.map(function (c) {
       const copy = Object.assign({}, c);
       delete copy.answers;
-      payload.asks.push(copy);
-      payload.answers.push.apply(payload.answers, c.answers || []);
-    });
-  });
+      return copy;
+    }),
+    answers: items.answers
+  };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "ai-chat-ask-log.json";
+  a.download = rangedExportName("ai-chat-ask-log", payload);
   a.click();
 };
 $("importBtn").onclick = function () { $("fileInput").click(); };
