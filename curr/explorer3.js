@@ -97,53 +97,7 @@ const chatUnfoldModes = new Map();
 const searchHitNids = new Set();
 // NIDs materialized by m/n/p/q. Kept until the next search or a cleared search.
 const navigationPinnedNids = new Set();
-const openedGaps = new Set(); // "fromNid->toNid": non-hit items between two hits are unfolded
-const openedOlderHistory = new Map(); // convKey -> first-hit NID whose older history is unfolded
-// Persist gap expansion for the lifetime of the browser session (not in local storage).
-const GAP_EXPANSION_SESSION_KEY = "explorerGapExpansionState";
-let gapExpansionSessionReady = false;
-let gapExpansionSaveChain = Promise.resolve();
-function gapExpansionSessionSnapshot() {
-  return {
-    openedGaps: Array.from(openedGaps),
-    openedOlderHistory: Array.from(openedOlderHistory.entries())
-  };
-}
-async function restoreGapExpansionSessionState() {
-  try {
-    if (!chrome.storage || !chrome.storage.session) return;
-    const bag = await chrome.storage.session.get(GAP_EXPANSION_SESSION_KEY);
-    const saved = bag && bag[GAP_EXPANSION_SESSION_KEY];
-    if (saved && Array.isArray(saved.openedGaps)) {
-      saved.openedGaps.forEach(function (key) { if (typeof key === "string") openedGaps.add(key); });
-    }
-    if (saved && Array.isArray(saved.openedOlderHistory)) {
-      saved.openedOlderHistory.forEach(function (entry) {
-        if (Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === "string" && typeof entry[1] === "string") {
-          openedOlderHistory.set(entry[0], entry[1]);
-        }
-      });
-    }
-  } catch (error) {
-    console.warn("AI Chat Explorer: could not restore session gap expansion state", error);
-  } finally {
-    gapExpansionSessionReady = true;
-  }
-}
-function saveGapExpansionSessionState() {
-  if (!chrome.storage || !chrome.storage.session) return;
-  const snapshot = gapExpansionSessionSnapshot();
-  // Serialize writes so a slower earlier write cannot overwrite a newer toggle.
-  gapExpansionSaveChain = gapExpansionSaveChain.then(function () {
-    return chrome.storage.session.set({ [GAP_EXPANSION_SESSION_KEY]: snapshot });
-  }).catch(function (error) {
-    console.warn("AI Chat Explorer: could not save session gap expansion state", error);
-  });
-}
-const olderHistoryNidsCache = new Map(); // convKey|firstNid -> ordered array of older NIDs
-const olderHistoryNidSetCache = new Map(); // same key -> Set for O(1) membership checks
 const chatItemOrderCache = new Map(); // convKey -> ordered NID records for this search/render pass
-const firstHitForChatCache = new Map(); // convKey -> first hit NID (or null) for this search/render pass
 let lastUnfoldQuery = null;
 
 // UI-only preferences live in a separate IndexedDB database to avoid changing
@@ -240,7 +194,6 @@ async function restoreUiState() {
 function initializeUiStateAndLoad() {
   return Promise.all([
     restoreUiState(),
-    restoreGapExpansionSessionState(),
     loadSettings()
   ]).finally(function () { return loadLazy(); });
 }
@@ -578,14 +531,16 @@ function inTime(ts) {
   if (to != null && n > to) return false;
   return true;
 }
+// A chat is in range when the span from its creation to its last update
+// overlaps From-To. Uses only the chat's own dates, so it works with no items loaded.
 function chatInTime(r) {
-return true;
-  const from = parseBound($("fromBox") && $("fromBox").value, false);
-  const to = parseBound($("toBox") && $("toBox").value, true);
-  if (from == null && to == null) return true;
-  if (inTime(r.createdAt || 0)) return true;
-  const list = viewAsks(r.convKey);
-  return list.some((c) => inTime(c.ts) || (c.answers || []).some((a) => inTime(a.ts)));
+  const range = calendarRange();
+  if (range.minTs == null && range.maxTs == null) return true;
+  const last = Number(rowTs(r)) || 0;
+  const first = Number(r.createdAt) || last;
+  if (range.minTs != null && Math.max(first, last) < range.minTs) return false;
+  if (range.maxTs != null && Math.min(first, last) > range.maxTs) return false;
+  return true;
 }
 
 function parseSearch(q) {
@@ -819,7 +774,7 @@ function isChatHiddenByAnyBag(r) {
   });
 }
 
-function matchRow(r, q) {
+function matchRow(r, q, ignoreRange) {
 
 if (filter === "favorites") {
     if (!chatHasLiked(r)) return false;
@@ -833,7 +788,7 @@ if (filter === "favorites") {
   
   
   
-  if (!chatInTime(r)) return false;
+  if (!ignoreRange && !chatInTime(r)) return false;
   const parsed = parseSearch(q);
   if (parsed.urlIds && parsed.urlIds.size && !parsed.urlIds.has(Number(r.id))) return false;
   const tokens = parsed.tokens;
@@ -927,7 +882,6 @@ function messageShownHtml(text, tokens, nid, isExpanded, convKey, titlePane) {
   // not WHICH lines are printed inside each included node. Keep all of the
   // logical folded text when collapsed, and the complete source text when
   // expanded; search matches remain highlighted without deleting other lines.
-  //if (hitMode && !searchHitNids.has(key) && !inOpenedGap(key, convKey) && !inOpenedOlderHistory(key, convKey)) return "";
   return highlightText(foldedMessageText(text, isExpanded), tokens);
 }
 function messageContentHtml(text, tokens, nid, expanded, convKey, titlePane) {
@@ -1013,80 +967,6 @@ function chatItemOrder(convKey) {
   chatItemOrderCache.set(cacheKey, out);
   return out;
 }
-function gapAfter(nid, convKey) {
-  const order = chatItemOrder(convKey);
-  const i = order.findIndex(function (it) { return it.nid === nid; });
-  if (i < 0) return null;
-  const between = [];
-  let to = "end";
-  for (let j = i + 1; j < order.length; j++) {
-    if (searchHitNids.has(order[j].nid)) { to = order[j].nid; break; }
-    between.push(order[j].nid);
-  }
-  if (!between.length) return null;
-  return { from: nid, to: to, nids: between, count: between.length, key: nid + "->" + to };
-}
-function firstHitForChat(convKey) {
-  const cacheKey = String(convKey);
-  if (firstHitForChatCache.has(cacheKey)) return firstHitForChatCache.get(cacheKey);
-  const order = chatItemOrder(convKey);
-  const hits = order.filter(function (it) { return searchHitNids.has(it.nid); });
-  if (!hits.length) { firstHitForChatCache.set(cacheKey, null); return null; }
-  // “First” means the earliest timestamp in the session, independent of pane order.
-  hits.sort(function (a, b) {
-    const ah = findByNid(a.nid), bh = findByNid(b.nid);
-    return ((Number(ah && ah.node && ah.node.ts) || 0) - (Number(bh && bh.node && bh.node.ts) || 0));
-  });
-  const firstNid = hits[0].nid;
-  firstHitForChatCache.set(cacheKey, firstNid);
-  return firstNid;
-}
-function olderHistoryNids(convKey, firstNid) {
-  const cacheKey = String(convKey) + "|" + String(firstNid);
-  const cached = olderHistoryNidsCache.get(cacheKey);
-  if (cached) return cached;
-  const first = findByNid(firstNid);
-  const firstTs = Number(first && first.node && first.node.ts) || 0;
-  if (!first || !firstTs) {
-    olderHistoryNidsCache.set(cacheKey, []);
-    olderHistoryNidSetCache.set(cacheKey, new Set());
-    return [];
-  }
-  const result = chatItemOrder(convKey).filter(function (it) {
-    if (it.nid === firstNid) return false;
-    const h = findByNid(it.nid);
-    return !!(h && h.node && Number(h.node.ts) && Number(h.node.ts) < firstTs);
-  }).map(function (it) { return it.nid; });
-  olderHistoryNidsCache.set(cacheKey, result);
-  olderHistoryNidSetCache.set(cacheKey, new Set(result));
-  return result;
-}
-function inOpenedOlderHistory(nid, convKey) {
-  const firstNid = openedOlderHistory.get(String(convKey));
-  if (!firstNid) return false;
-  const cacheKey = String(convKey) + "|" + String(firstNid);
-  // Populate both caches together if this is the first membership check.
-  olderHistoryNids(convKey, firstNid);
-  const nids = olderHistoryNidSetCache.get(cacheKey);
-  return !!(nids && nids.has(String(nid)));
-}
-function inOpenedGap(nid, convKey) {
-  const order = chatItemOrder(convKey);
-  const i = order.findIndex(function (it) { return it.nid === nid; });
-  if (i < 0) return false;
-  for (const key of openedGaps) {
-    const parts = key.split("->");
-    const from = order.findIndex(function (it) { return it.nid === parts[0]; });
-    if (from < 0 || from >= i) continue;
-    let to = order.length;
-    if (parts[1] !== "end") {
-      to = order.findIndex(function (it) { return it.nid === parts[1]; });
-      if (to < 0) continue;
-    }
-    if (i < to) return true;
-  }
-  return false;
-}
 function nodeHtmlFor(nid, convKey, tokens, titlePane = true) {
   const hit = findByNid(nid);
   if (!hit) return "";
@@ -1112,22 +992,6 @@ function nodeHtmlFor(nid, convKey, tokens, titlePane = true) {
     });
   }
   return pttAskNode(hit.node, tokens, false, hit.kind, convKey, titlePane);
-}
-function gapButtonHtml(nid, convKey, tokens) {
-  return "";
-  if ((!tokens || !tokens.length) && !forceAll || !nid || !convKey) return "";
-  if ((chatUnfoldModes.get(String(convKey)) || "hit") !== "hit") return "";
-  const gap = gapAfter(nid, convKey);
-  const firstNid = firstHitForChat(convKey);
-  const isFirstHit = !!(firstNid && firstNid === String(nid));
-  const olderNids = isFirstHit ? olderHistoryNids(convKey, firstNid) : [];
-  if (!gap && !olderNids.length) return "";
-  const key = gap ? gap.key : (String(nid) + "->older:" + String(convKey));
-  const open = openedGaps.has(key) || (isFirstHit && openedOlderHistory.get(String(convKey)) === firstNid);
-  const count = (gap ? gap.count : 0) + (isFirstHit ? olderNids.length : 0);
-  return '<button type="button" class="ptt-gap" data-gap="' + esc(key) + '" title="' +
-    (open ? "Fold" : "Unfold") + " " + count + ' hidden item(s); first hit also reveals all older items in this chat">' +
-    count + "</button>";
 }
 function togPair(open, extra) {
   const mark = open ? "\u2212" : "+";
@@ -1188,7 +1052,7 @@ function pttAskNode(c, tokens, kidsOpen, kind, convKey, titlePane = false) {
 
   const hitModeHere = !!((tokens && tokens.length || forceAll || forceAllActive) && convKey && (chatUnfoldModes.get(String(convKey)) || "hit") === "hit");
   const shownAnswers = (c.answers || []).filter((a) => inTime(a.ts) && showAnsNode(a) &&
-    (!hitModeHere || searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)) || inOpenedGap(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex), convKey)));
+    (!hitModeHere || searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex))));
   const kidsHtml = (kind !== "onMsg" && shownAnswers.length)
     ? shownAnswers.map(function (a) {
         if (filter === "favorites" && !nodeLiked(a)) return "";
@@ -1250,7 +1114,7 @@ function askBlock(r, list, tokens) {
       if ((showOnMsg || filter === "favorites") && inTime(askTs) && showAsk(c)) {
         if (searchInFavOnlyLiked() && !nodeLiked(c)) return;
         const nid = "onMsg-" + (c.recordKey || c.localIndex);
-        if (!hitMode || searchHitNids.has(nid) || inOpenedGap(nid, r.convKey) || inOpenedOlderHistory(nid, r.convKey)) {
+        if (!hitMode || searchHitNids.has(nid)) {
           flatItems.push({
             ts: askTs,
             html: pttNode({
@@ -1280,10 +1144,8 @@ function askBlock(r, list, tokens) {
     if ((showSei || showAsk || filter === "favorites") && showAsk(c) && showAskNode(c) && inTime(askTs) && !(searchInFavOnlyLiked() && !nodeLiked(c))) {
       const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
       const askHit = searchHitNids.has(askNid);
-      const gapAsk = inOpenedGap(askNid, r.convKey);
-      const olderAsk = inOpenedOlderHistory(askNid, r.convKey);
 
-      if (!hitMode || askHit || gapAsk || olderAsk || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
+      if (!hitMode || askHit || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
         flatItems.push({
           ts: askTs,
           html: pttNode({
@@ -1316,9 +1178,8 @@ function askBlock(r, list, tokens) {
         if (filter === "favorites" && !nodeLiked(a)) return;
         const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
         const ansHit = searchHitNids.has(ansNid);
-        const gapAns = inOpenedGap(ansNid, r.convKey);
 
-        if (!hitMode || ansHit || gapAns || inOpenedOlderHistory(ansNid, r.convKey)) {
+        if (!hitMode || ansHit) {
           flatItems.push({
             ts: ansTs,
             html: pttNode({
@@ -1379,7 +1240,7 @@ function askBlock_parentchild(r, list, tokens) {
     if (isOnMsg(c)) {
       if ((showOnMsg || filter === "favorites") && inTime(askTs) && showAsk(c)) {
         const nid = "onMsg-" + (c.recordKey || c.localIndex);
-        if (!hitMode || searchHitNids.has(nid) || inOpenedGap(nid, r.convKey) || inOpenedOlderHistory(nid, r.convKey)) {
+        if (!hitMode || searchHitNids.has(nid)) {
           flatItems.push({
             ts: askTs,
             html: pttNode({
@@ -1409,10 +1270,8 @@ function askBlock_parentchild(r, list, tokens) {
     if ((showSei || showAsk || filter === "favorites") && showAsk(c) && showAskNode(c) && inTime(askTs)) {
       const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
       const askHit = searchHitNids.has(askNid);
-      const gapAsk = inOpenedGap(askNid, r.convKey);
-      const olderAsk = inOpenedOlderHistory(askNid, r.convKey);
 
-      if (!hitMode || askHit || gapAsk || olderAsk || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
+      if (!hitMode || askHit || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
         flatItems.push({
           ts: askTs,
           html: pttNode({
@@ -1445,9 +1304,8 @@ function askBlock_parentchild(r, list, tokens) {
         if (filter === "favorites" && !nodeLiked(a)) return;
         const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
         const ansHit = searchHitNids.has(ansNid);
-        const gapAns = inOpenedGap(ansNid, r.convKey);
 
-        if (!hitMode || ansHit || gapAns || inOpenedOlderHistory(ansNid, r.convKey)) {
+        if (!hitMode || ansHit) {
           flatItems.push({
             ts: ansTs,
             html: pttNode({
@@ -1488,7 +1346,7 @@ function askBlock_original(r, list, tokens) {
   if (showOnMsg || filter === "favorites") {
     const hitMode = (tokens.length || forceAll || forceAllActive) && (chatUnfoldModes.get(String(r.convKey)) || "hit") === "hit";
     const live = liveAsks(list).filter((c) => isOnMsg(c) && inTime(c.ts) && showAsk(c) &&
-      (!hitMode || searchHitNids.has("onMsg-" + (c.recordKey || c.localIndex)) || inOpenedGap("onMsg-" + (c.recordKey || c.localIndex), r.convKey) || inOpenedOlderHistory("onMsg-" + (c.recordKey || c.localIndex), r.convKey)));
+      (!hitMode || searchHitNids.has("onMsg-" + (c.recordKey || c.localIndex))));
     if (live.length) {
       parts.push('<div class="ptt-tree">' + live.map(function (c) {
         return pttAskNode(c, tokens, false, "onMsg", r.convKey, true);
@@ -1504,8 +1362,7 @@ function askBlock_original(r, list, tokens) {
         const hitAns = tokens.length && (c.answers || []).some(function (a) { return showAnsNode(a) && searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)); });
         const hitAsk = showAskNode(c) && searchHitNids.has(askNidPrefix(c) + "-" + (c.recordKey || c.localIndex));
         const openKids = ansOpenAll || forceOpenAsk.has(c.recordKey) || hitAns || (c.answers || []).some(showAnsNode);
-        const gapAsk = inOpenedGap(askNidPrefix(c) + "-" + (c.recordKey || c.localIndex), r.convKey);
-        if (hitMode && !hitAsk && !hitAns && !gapAsk && !inOpenedOlderHistory(askNidPrefix(c) + "-" + (c.recordKey || c.localIndex), r.convKey)) return "";
+        if (hitMode && !hitAsk && !hitAns) return "";
         if (!showAskNode(c) && !openKids) return "";
         return pttAskNode(c, tokens, openKids, "ask", r.convKey, true);
       }).join("");
@@ -1874,25 +1731,8 @@ function datetimeItemsHtml(items, tokens) {
     html.push(bannerRowHtml(g.session));
     const groupNodes = [];
     const emittedNids = new Set();
-    const firstNid = openedOlderHistory.get(String(g.convKey));
-    const olderNids = firstNid ? olderHistoryNids(g.convKey, firstNid).slice().reverse() : [];
-    const olderSet = new Set(olderNids);
-
-    // Reconstruct expanded gap contents from logical state whenever the
-    // datetime sliding window rebuilds this conversation's DOM.
     g.items.forEach(function (it) {
       const nid = datetimeItemNid(it);
-      const gap = gapAfter(nid, g.convKey);
-      if (gap && openedGaps.has(gap.key)) {
-        gap.nids.slice().reverse().forEach(function (gapNid) {
-          if (emittedNids.has(gapNid) || g.items.some(function (visibleIt) { return datetimeItemNid(visibleIt) === gapNid; })) return;
-          const template = document.createElement("template");
-          template.innerHTML = nodeHtmlFor(gapNid, g.convKey, tokens, false);
-          template.content.querySelectorAll(".ptt-node").forEach(function (el) { el.dataset.gapKey = gap.key; });
-          groupNodes.push(template.content.firstElementChild ? template.content.firstElementChild.outerHTML : template.innerHTML);
-          emittedNids.add(gapNid);
-        });
-      }
       if (!emittedNids.has(nid)) {
         groupNodes.push(pttAskNode({
           localIndex: it.localIndex,
@@ -1904,18 +1744,6 @@ function datetimeItemsHtml(items, tokens) {
           answers: it.answers || []
         }, tokens, (it.answers || []).some(showAnsNode), it.kind, g.convKey));
         emittedNids.add(nid);
-      }
-      // Older history is attached immediately after its first-hit anchor,
-      // not blindly appended at the end of the conversation tree.
-      if (firstNid === nid) {
-        olderNids.forEach(function (olderNid) {
-          if (emittedNids.has(olderNid) || g.items.some(function (visibleIt) { return datetimeItemNid(visibleIt) === olderNid; })) return;
-          const template = document.createElement("template");
-          template.innerHTML = nodeHtmlFor(olderNid, g.convKey, tokens, false);
-          template.content.querySelectorAll(".ptt-node").forEach(function (el) { el.dataset.olderHistoryKey = String(g.convKey); });
-          groupNodes.push(template.content.firstElementChild ? template.content.firstElementChild.outerHTML : template.innerHTML);
-          emittedNids.add(olderNid);
-        });
       }
     });
     html.push('<tr class="cmt-row" data-ck="' + esc(g.convKey) + '"><td colspan="6"><div class="ptt-tree">' + groupNodes.join("") + "</div></td></tr>");
@@ -2358,6 +2186,13 @@ function paintHits(tokens) {
   }).join("");
 }
 
+// Chat keys that already have a row in the title pane.
+function renderedRowKeys(tb) {
+  return new Set(Array.from(tb.querySelectorAll("tr[data-id][data-ck]"), function (row) {
+    return String(row.dataset.ck || "");
+  }));
+}
+
 function renderSlice(reset) {
   if (middleMode === "item") {
     //if (reset || !datetimeItems.length) renderItemMode(parseSearch($("q").value).tokens);
@@ -2370,7 +2205,9 @@ function renderSlice(reset) {
   }
   const tb = $("titleView");
   if (reset) { shown = 0; tb.innerHTML = ""; }
-  const next = matched.slice(shown, shown + PAGE);
+  // Pick by what is on screen: kept rows are not necessarily the first N matches.
+  const present = renderedRowKeys(tb);
+  const next = matched.filter(function (r) { return !present.has(String(r.convKey)); }).slice(0, PAGE);
   if (next.length) {
     tb.insertAdjacentHTML("beforeend", next.map(rowHtml).join(""));
     dirtyflag1 = true;
@@ -2379,7 +2216,9 @@ function renderSlice(reset) {
     const index = matched.indexOf(r);
     if (index >= 0) insertTitleSessionAtSearchPosition(index);
   });
-  shown += next.length;
+  next.forEach(function (r) { renderedCks.add(String(r.convKey)); });
+  const onScreen = renderedRowKeys(tb);
+  shown = matched.filter(function (r) { return onScreen.has(String(r.convKey)); }).length;
   $("empty").hidden = matched.length > 0;
   $("status").textContent = shown + " of " + matched.length + " shown";
   updateHeaderIndicators();
@@ -2520,22 +2359,15 @@ document.documentElement.style.setProperty("--fold-visual-lines", String(Math.ma
 function seek(q) {
   if (!forceAll) forceAllActive = false;
   // These derived indexes are scoped to one search/render pass. Build lazily and
-  // reuse them across every item and gap rendered for the same conversation.
+  // reuse them across every item rendered for the same conversation.
   chatItemOrderCache.clear();
-  firstHitForChatCache.clear();
-  olderHistoryNidsCache.clear();
-  olderHistoryNidSetCache.clear();
   const unfoldQuery = String(q == null ? "" : q);
   const isNewQuery = lastUnfoldQuery !== unfoldQuery;
   if (lastUnfoldQuery !== null && isNewQuery) {
     // A genuinely new query starts with the default "Hit" policy per chat.
-    // Gap expansion is different: keep it for the browser session and let the
-    // stable NID boundary keys decide whether an expansion applies to a gap
-    // in this query. Explicit per-message choices also survive query changes.
+    // Explicit per-message choices survive query changes.
     //alert('lastUnfoldQuery !== null && isNewQuery');
     chatUnfoldModes.clear();
-    olderHistoryNidsCache.clear();
-    olderHistoryNidSetCache.clear();
     // m/n/p/q insertions are scoped to the current search only.
     navigationPinnedNids.clear();
   }
@@ -2571,15 +2403,13 @@ function seek(q) {
       renderedCks.add(ck);
       const inBag = allowed.has(ck);
       const hiddenByBag = hiddenCks.has(ck);
-      row.hidden = hiddenByBag;
+      row.hidden = hiddenByBag || !inBag;
       const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-      if (hiddenByBag) {
+      if (row.hidden) {
         if (detail) detail.hidden = true;
         return;
       }
-      if (!inBag) {
-        if (detail) detail.hidden = false;
-      } else if (detail) {
+      if (detail) {
         openChats.add(ck);
         detail.hidden = false;
         const tree = detail.querySelector(".ptt-tree") || detail.querySelector("td");
@@ -3587,7 +3417,7 @@ function goToGlobalIndex(goAll) {
         // actually emit are valid Goto targets. Go All switches to All mode
         // below, so it can consider the answer even if it is not a search hit.
         const hitMode = tokens.length && (chatUnfoldModes.get(String(it.convKey)) || "hit") === "hit";
-        if (hitMode && !goAll && !searchHitNids.has(ansNid) && !inOpenedGap(ansNid, it.convKey)) return;
+        if (hitMode && !goAll && !searchHitNids.has(ansNid)) return;
         consider(ansNid, it.convKey);
       });
     });
@@ -3842,7 +3672,7 @@ function temporarilyRevealNavigationTarget(nid) {
 function chatNidShouldShow(nid, ck, tokens) {
   const mode = chatUnfoldModes.get(String(ck)) || "hit";
   if (!tokens.length || mode === "all") return true;
-  return searchHitNids.has(String(nid)) || inOpenedGap(nid, ck) || inOpenedOlderHistory(nid, ck);
+  return searchHitNids.has(String(nid));
 }
 
 function paneNode(pane, nid) {
@@ -5188,12 +5018,17 @@ if (filter === "actions") {
   titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
     const ck = String(row.dataset.ck || "");
     const r = byKey.get(ck);
-    const inBag = r ? (chatMatchesBag(r) && !isChatHiddenByAnyBag(r)) : false;
+    const inBag = r ? (chatMatchesBag(r) && chatInTime(r) && !isChatHiddenByAnyBag(r)) : false;
     row.hidden = !inBag;
           const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
       if (detail) detail.hidden = !inBag || !openChats.has(ck);
     
   });
+  
+  //matched = source.filter(function (r) { return !isChatHiddenByAnyBag(r) && matchRow(r, $("q").value); });
+  //const present = renderedRowKeys(titleBody);
+  //shown = matched.filter(function (r) { return present.has(String(r.convKey)); }).length;
+  //renderSlice(false);   // fill in this bag's first rows
   
 
   
@@ -6487,11 +6322,11 @@ function fillHolesInChatBars(limit) {
   if (!titleBody) return;
 
   const source = (typeof filter !== "undefined" && filter === "recycle") ? recycleChats : rows;
-  // bag only, ignore search
-  const bagMatched = source.filter(function (r) { return matchRow(r, ""); });
+  // bag only, ignore search and the From-To range
+  const bagMatched = source.filter(function (r) { return matchRow(r, "", true); });
 
   const present = new Set();
-  titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
+  titleBody.querySelectorAll("tr[data-id][data-ck]:not([hidden])").forEach(function (row) {
     present.add(String(row.dataset.ck || ""));
   });
 
@@ -6505,6 +6340,13 @@ function fillHolesInChatBars(limit) {
   // Insert each missing bar at the correct place according to bagMatched order
   missing.forEach(function (r) {
     const ck = String(r.convKey);
+    const hiddenRow = titleBody.querySelector('tr[data-id][data-ck="' + CSS.escape(ck) + '"]');
+    if (hiddenRow) {   // already in the pane: just show it again
+      hiddenRow.hidden = false;
+      const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
+      if (detail) detail.hidden = !openChats.has(ck);
+      return;
+    }
     const idx = bagMatched.findIndex(function (x) { return String(x.convKey) === ck; });
     // find the first already-rendered bar that should come AFTER this one
     let insertBefore = null;

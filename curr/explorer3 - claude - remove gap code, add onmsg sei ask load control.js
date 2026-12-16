@@ -97,53 +97,7 @@ const chatUnfoldModes = new Map();
 const searchHitNids = new Set();
 // NIDs materialized by m/n/p/q. Kept until the next search or a cleared search.
 const navigationPinnedNids = new Set();
-const openedGaps = new Set(); // "fromNid->toNid": non-hit items between two hits are unfolded
-const openedOlderHistory = new Map(); // convKey -> first-hit NID whose older history is unfolded
-// Persist gap expansion for the lifetime of the browser session (not in local storage).
-const GAP_EXPANSION_SESSION_KEY = "explorerGapExpansionState";
-let gapExpansionSessionReady = false;
-let gapExpansionSaveChain = Promise.resolve();
-function gapExpansionSessionSnapshot() {
-  return {
-    openedGaps: Array.from(openedGaps),
-    openedOlderHistory: Array.from(openedOlderHistory.entries())
-  };
-}
-async function restoreGapExpansionSessionState() {
-  try {
-    if (!chrome.storage || !chrome.storage.session) return;
-    const bag = await chrome.storage.session.get(GAP_EXPANSION_SESSION_KEY);
-    const saved = bag && bag[GAP_EXPANSION_SESSION_KEY];
-    if (saved && Array.isArray(saved.openedGaps)) {
-      saved.openedGaps.forEach(function (key) { if (typeof key === "string") openedGaps.add(key); });
-    }
-    if (saved && Array.isArray(saved.openedOlderHistory)) {
-      saved.openedOlderHistory.forEach(function (entry) {
-        if (Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === "string" && typeof entry[1] === "string") {
-          openedOlderHistory.set(entry[0], entry[1]);
-        }
-      });
-    }
-  } catch (error) {
-    console.warn("AI Chat Explorer: could not restore session gap expansion state", error);
-  } finally {
-    gapExpansionSessionReady = true;
-  }
-}
-function saveGapExpansionSessionState() {
-  if (!chrome.storage || !chrome.storage.session) return;
-  const snapshot = gapExpansionSessionSnapshot();
-  // Serialize writes so a slower earlier write cannot overwrite a newer toggle.
-  gapExpansionSaveChain = gapExpansionSaveChain.then(function () {
-    return chrome.storage.session.set({ [GAP_EXPANSION_SESSION_KEY]: snapshot });
-  }).catch(function (error) {
-    console.warn("AI Chat Explorer: could not save session gap expansion state", error);
-  });
-}
-const olderHistoryNidsCache = new Map(); // convKey|firstNid -> ordered array of older NIDs
-const olderHistoryNidSetCache = new Map(); // same key -> Set for O(1) membership checks
 const chatItemOrderCache = new Map(); // convKey -> ordered NID records for this search/render pass
-const firstHitForChatCache = new Map(); // convKey -> first hit NID (or null) for this search/render pass
 let lastUnfoldQuery = null;
 
 // UI-only preferences live in a separate IndexedDB database to avoid changing
@@ -240,7 +194,6 @@ async function restoreUiState() {
 function initializeUiStateAndLoad() {
   return Promise.all([
     restoreUiState(),
-    restoreGapExpansionSessionState(),
     loadSettings()
   ]).finally(function () { return loadLazy(); });
 }
@@ -399,8 +352,15 @@ async function readCalendarIndexedStore(storeName, indexName, range) {
 }
 async function loadSettings() {
   const bag = await chrome.storage.local.get({
-    explorerFromValue: "", explorerToValue: "", explorerTimePointValue: ""
+    explorerFromValue: "", explorerToValue: "", explorerTimePointValue: "",
+    showOnMsg: false, showSei: false, showSeo: false, showAsk: false, showAns: false
   });
+  showOnMsg = !!bag.showOnMsg;
+  showSei = !!bag.showSei;
+  showSeo = !!bag.showSeo;
+  showAsk = !!bag.showAsk;
+  showAns = !!bag.showAns;
+  syncSourceFlags();
   if ($("fromBox")) $("fromBox").value = bag.explorerFromValue || "";
   if ($("toBox")) $("toBox").value = bag.explorerToValue || "";
   if ($("timePointInput")) $("timePointInput").value = bag.explorerTimePointValue || "";
@@ -437,40 +397,61 @@ async function getAll() {
   }
 }
 
-async function loadAsksIndex() {
-  asksByConv.clear();
-  const range = calendarRange();
+// Reads asks/answers inside the From/To range. A store that is not wanted is not read.
+async function readItems(range, wantAsks, wantAns) {
   const query = calendarKeyRange(range);
   let all = [];
-  try {
-    //all = await readCalendarIndexedStore(ASK_STORE, "byTs", range);
-    all = await readCalendarIndexedStore(ASK_STORE, "byTs",  { minTs: null, maxTs: null });
-  } catch (err) {
-    if (query.active) throw err;
+  if (wantAsks) {
+    try {
+      all = await readCalendarIndexedStore(ASK_STORE, "byTs", { minTs: null, maxTs: null });
+    } catch (err) {
+      if (query.active) throw err;
+    }
+    if (!all.length && !query.active) {
+      try { all = (await chrome.storage.local.get("asksCache")).asksCache || []; } catch (_) {}
+    }
+    if (!all.length && !query.active) {
+      try { all = ((await chrome.runtime.sendMessage({ type: "get-asks" })) || {}).rows || []; } catch (_) {}
+    }
+    all = all.filter(function (a) { return inCalendarRange(a.ts, range); });
   }
-  if (!all.length && !query.active) {
-    try { all = (await chrome.storage.local.get("asksCache")).asksCache || []; } catch (_) {}
+  let ans = [];
+  if (wantAns) {
+    try {
+      ans = await readCalendarIndexedStore(ANSWER_STORE, "byTs", range);
+    } catch (err) {
+      if (query.active) throw err;
+    }
+    if (!ans.length && !query.active) {
+      try { ans = (await chrome.storage.local.get("answersCache")).answersCache || []; } catch (_) {}
+    }
+    ans = ans.filter(function (a) { return inCalendarRange(a.ts, range); });
   }
-  if (!all.length && !query.active) {
-    try { all = ((await chrome.runtime.sendMessage({ type: "get-asks" })) || {}).rows || []; } catch (_) {}
-  }
-  all = all.filter(function (a) { return inCalendarRange(a.ts, range); });
-  for (const a of all) {
+  return { asks: all, answers: ans };
+}
+
+// Loads only the item types ticked in showOnMsg/showSei/showSeo/showAsk/showAns.
+// With none ticked, no asks or answers are read: only the chat info bars show.
+async function loadAsksIndex() {
+  asksByConv.clear();
+  const wantAsks = showOnMsg || showSei || showAsk;
+  const wantAns = showSeo || showAns;
+  if (!wantAsks && !wantAns) return;
+
+  // Answers hang under asks, so asks are read whenever answers are wanted.
+  const items = await readItems(calendarRange(), true, wantAns);
+  for (const a of items.asks) {
     a.answers = [];
     const list = asksByConv.get(a.convKey) || [];
     list.push(a);
     asksByConv.set(a.convKey, list);
   }
-  let ans = [];
-  try {
-    ans = await readCalendarIndexedStore(ANSWER_STORE, "byTs", range);
-  } catch (err) {
-    if (query.active) throw err;
+  // Number the asks before filtering, so item IDs don't depend on the boxes.
+  for (const list of asksByConv.values()) {
+    list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    list.forEach((c, i) => { if (!c.localIndex) c.localIndex = i + 1; });
   }
-  if (!ans.length && !query.active) {
-    try { ans = (await chrome.storage.local.get("answersCache")).answersCache || []; } catch (_) {}
-  }
-  ans = ans.filter(function (a) { return inCalendarRange(a.ts, range); });
+  const ans = items.answers.filter(showAnsNode);
   ans.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   for (const a of ans) {
     const list = asksByConv.get(a.convKey) || [];
@@ -484,10 +465,12 @@ async function loadAsksIndex() {
       parent.answers.push(a);
     }
   }
-  for (const list of asksByConv.values()) {
-    list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    list.forEach((c, i) => { if (!c.localIndex) c.localIndex = i + 1; });
-  }
+  // Drop unticked asks, keeping those that carry a loaded answer.
+  asksByConv.forEach(function (list, convKey) {
+    const kept = list.filter(function (ask) { return showAskNode(ask) || ask.answers.length > 0; });
+    if (kept.length) asksByConv.set(convKey, kept);
+    else asksByConv.delete(convKey);
+  });
 }
 
 const PAGE = 30;
@@ -897,7 +880,6 @@ function messageShownHtml(text, tokens, nid, isExpanded, convKey, titlePane) {
   // not WHICH lines are printed inside each included node. Keep all of the
   // logical folded text when collapsed, and the complete source text when
   // expanded; search matches remain highlighted without deleting other lines.
-  //if (hitMode && !searchHitNids.has(key) && !inOpenedGap(key, convKey) && !inOpenedOlderHistory(key, convKey)) return "";
   return highlightText(foldedMessageText(text, isExpanded), tokens);
 }
 function messageContentHtml(text, tokens, nid, expanded, convKey, titlePane) {
@@ -983,80 +965,6 @@ function chatItemOrder(convKey) {
   chatItemOrderCache.set(cacheKey, out);
   return out;
 }
-function gapAfter(nid, convKey) {
-  const order = chatItemOrder(convKey);
-  const i = order.findIndex(function (it) { return it.nid === nid; });
-  if (i < 0) return null;
-  const between = [];
-  let to = "end";
-  for (let j = i + 1; j < order.length; j++) {
-    if (searchHitNids.has(order[j].nid)) { to = order[j].nid; break; }
-    between.push(order[j].nid);
-  }
-  if (!between.length) return null;
-  return { from: nid, to: to, nids: between, count: between.length, key: nid + "->" + to };
-}
-function firstHitForChat(convKey) {
-  const cacheKey = String(convKey);
-  if (firstHitForChatCache.has(cacheKey)) return firstHitForChatCache.get(cacheKey);
-  const order = chatItemOrder(convKey);
-  const hits = order.filter(function (it) { return searchHitNids.has(it.nid); });
-  if (!hits.length) { firstHitForChatCache.set(cacheKey, null); return null; }
-  // “First” means the earliest timestamp in the session, independent of pane order.
-  hits.sort(function (a, b) {
-    const ah = findByNid(a.nid), bh = findByNid(b.nid);
-    return ((Number(ah && ah.node && ah.node.ts) || 0) - (Number(bh && bh.node && bh.node.ts) || 0));
-  });
-  const firstNid = hits[0].nid;
-  firstHitForChatCache.set(cacheKey, firstNid);
-  return firstNid;
-}
-function olderHistoryNids(convKey, firstNid) {
-  const cacheKey = String(convKey) + "|" + String(firstNid);
-  const cached = olderHistoryNidsCache.get(cacheKey);
-  if (cached) return cached;
-  const first = findByNid(firstNid);
-  const firstTs = Number(first && first.node && first.node.ts) || 0;
-  if (!first || !firstTs) {
-    olderHistoryNidsCache.set(cacheKey, []);
-    olderHistoryNidSetCache.set(cacheKey, new Set());
-    return [];
-  }
-  const result = chatItemOrder(convKey).filter(function (it) {
-    if (it.nid === firstNid) return false;
-    const h = findByNid(it.nid);
-    return !!(h && h.node && Number(h.node.ts) && Number(h.node.ts) < firstTs);
-  }).map(function (it) { return it.nid; });
-  olderHistoryNidsCache.set(cacheKey, result);
-  olderHistoryNidSetCache.set(cacheKey, new Set(result));
-  return result;
-}
-function inOpenedOlderHistory(nid, convKey) {
-  const firstNid = openedOlderHistory.get(String(convKey));
-  if (!firstNid) return false;
-  const cacheKey = String(convKey) + "|" + String(firstNid);
-  // Populate both caches together if this is the first membership check.
-  olderHistoryNids(convKey, firstNid);
-  const nids = olderHistoryNidSetCache.get(cacheKey);
-  return !!(nids && nids.has(String(nid)));
-}
-function inOpenedGap(nid, convKey) {
-  const order = chatItemOrder(convKey);
-  const i = order.findIndex(function (it) { return it.nid === nid; });
-  if (i < 0) return false;
-  for (const key of openedGaps) {
-    const parts = key.split("->");
-    const from = order.findIndex(function (it) { return it.nid === parts[0]; });
-    if (from < 0 || from >= i) continue;
-    let to = order.length;
-    if (parts[1] !== "end") {
-      to = order.findIndex(function (it) { return it.nid === parts[1]; });
-      if (to < 0) continue;
-    }
-    if (i < to) return true;
-  }
-  return false;
-}
 function nodeHtmlFor(nid, convKey, tokens, titlePane = true) {
   const hit = findByNid(nid);
   if (!hit) return "";
@@ -1082,22 +990,6 @@ function nodeHtmlFor(nid, convKey, tokens, titlePane = true) {
     });
   }
   return pttAskNode(hit.node, tokens, false, hit.kind, convKey, titlePane);
-}
-function gapButtonHtml(nid, convKey, tokens) {
-  return "";
-  if ((!tokens || !tokens.length) && !forceAll || !nid || !convKey) return "";
-  if ((chatUnfoldModes.get(String(convKey)) || "hit") !== "hit") return "";
-  const gap = gapAfter(nid, convKey);
-  const firstNid = firstHitForChat(convKey);
-  const isFirstHit = !!(firstNid && firstNid === String(nid));
-  const olderNids = isFirstHit ? olderHistoryNids(convKey, firstNid) : [];
-  if (!gap && !olderNids.length) return "";
-  const key = gap ? gap.key : (String(nid) + "->older:" + String(convKey));
-  const open = openedGaps.has(key) || (isFirstHit && openedOlderHistory.get(String(convKey)) === firstNid);
-  const count = (gap ? gap.count : 0) + (isFirstHit ? olderNids.length : 0);
-  return '<button type="button" class="ptt-gap" data-gap="' + esc(key) + '" title="' +
-    (open ? "Fold" : "Unfold") + " " + count + ' hidden item(s); first hit also reveals all older items in this chat">' +
-    count + "</button>";
 }
 function togPair(open, extra) {
   const mark = open ? "\u2212" : "+";
@@ -1158,7 +1050,7 @@ function pttAskNode(c, tokens, kidsOpen, kind, convKey, titlePane = false) {
 
   const hitModeHere = !!((tokens && tokens.length || forceAll || forceAllActive) && convKey && (chatUnfoldModes.get(String(convKey)) || "hit") === "hit");
   const shownAnswers = (c.answers || []).filter((a) => inTime(a.ts) && showAnsNode(a) &&
-    (!hitModeHere || searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)) || inOpenedGap(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex), convKey)));
+    (!hitModeHere || searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex))));
   const kidsHtml = (kind !== "onMsg" && shownAnswers.length)
     ? shownAnswers.map(function (a) {
         if (filter === "favorites" && !nodeLiked(a)) return "";
@@ -1220,7 +1112,7 @@ function askBlock(r, list, tokens) {
       if ((showOnMsg || filter === "favorites") && inTime(askTs) && showAsk(c)) {
         if (searchInFavOnlyLiked() && !nodeLiked(c)) return;
         const nid = "onMsg-" + (c.recordKey || c.localIndex);
-        if (!hitMode || searchHitNids.has(nid) || inOpenedGap(nid, r.convKey) || inOpenedOlderHistory(nid, r.convKey)) {
+        if (!hitMode || searchHitNids.has(nid)) {
           flatItems.push({
             ts: askTs,
             html: pttNode({
@@ -1250,10 +1142,8 @@ function askBlock(r, list, tokens) {
     if ((showSei || showAsk || filter === "favorites") && showAsk(c) && showAskNode(c) && inTime(askTs) && !(searchInFavOnlyLiked() && !nodeLiked(c))) {
       const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
       const askHit = searchHitNids.has(askNid);
-      const gapAsk = inOpenedGap(askNid, r.convKey);
-      const olderAsk = inOpenedOlderHistory(askNid, r.convKey);
 
-      if (!hitMode || askHit || gapAsk || olderAsk || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
+      if (!hitMode || askHit || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
         flatItems.push({
           ts: askTs,
           html: pttNode({
@@ -1286,9 +1176,8 @@ function askBlock(r, list, tokens) {
         if (filter === "favorites" && !nodeLiked(a)) return;
         const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
         const ansHit = searchHitNids.has(ansNid);
-        const gapAns = inOpenedGap(ansNid, r.convKey);
 
-        if (!hitMode || ansHit || gapAns || inOpenedOlderHistory(ansNid, r.convKey)) {
+        if (!hitMode || ansHit) {
           flatItems.push({
             ts: ansTs,
             html: pttNode({
@@ -1349,7 +1238,7 @@ function askBlock_parentchild(r, list, tokens) {
     if (isOnMsg(c)) {
       if ((showOnMsg || filter === "favorites") && inTime(askTs) && showAsk(c)) {
         const nid = "onMsg-" + (c.recordKey || c.localIndex);
-        if (!hitMode || searchHitNids.has(nid) || inOpenedGap(nid, r.convKey) || inOpenedOlderHistory(nid, r.convKey)) {
+        if (!hitMode || searchHitNids.has(nid)) {
           flatItems.push({
             ts: askTs,
             html: pttNode({
@@ -1379,10 +1268,8 @@ function askBlock_parentchild(r, list, tokens) {
     if ((showSei || showAsk || filter === "favorites") && showAsk(c) && showAskNode(c) && inTime(askTs)) {
       const askNid = askNidPrefix(c) + "-" + (c.recordKey || c.localIndex);
       const askHit = searchHitNids.has(askNid);
-      const gapAsk = inOpenedGap(askNid, r.convKey);
-      const olderAsk = inOpenedOlderHistory(askNid, r.convKey);
 
-      if (!hitMode || askHit || gapAsk || olderAsk || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
+      if (!hitMode || askHit || (c.answers || []).some(a => searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)))) {
         flatItems.push({
           ts: askTs,
           html: pttNode({
@@ -1415,9 +1302,8 @@ function askBlock_parentchild(r, list, tokens) {
         if (filter === "favorites" && !nodeLiked(a)) return;
         const ansNid = answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex);
         const ansHit = searchHitNids.has(ansNid);
-        const gapAns = inOpenedGap(ansNid, r.convKey);
 
-        if (!hitMode || ansHit || gapAns || inOpenedOlderHistory(ansNid, r.convKey)) {
+        if (!hitMode || ansHit) {
           flatItems.push({
             ts: ansTs,
             html: pttNode({
@@ -1458,7 +1344,7 @@ function askBlock_original(r, list, tokens) {
   if (showOnMsg || filter === "favorites") {
     const hitMode = (tokens.length || forceAll || forceAllActive) && (chatUnfoldModes.get(String(r.convKey)) || "hit") === "hit";
     const live = liveAsks(list).filter((c) => isOnMsg(c) && inTime(c.ts) && showAsk(c) &&
-      (!hitMode || searchHitNids.has("onMsg-" + (c.recordKey || c.localIndex)) || inOpenedGap("onMsg-" + (c.recordKey || c.localIndex), r.convKey) || inOpenedOlderHistory("onMsg-" + (c.recordKey || c.localIndex), r.convKey)));
+      (!hitMode || searchHitNids.has("onMsg-" + (c.recordKey || c.localIndex))));
     if (live.length) {
       parts.push('<div class="ptt-tree">' + live.map(function (c) {
         return pttAskNode(c, tokens, false, "onMsg", r.convKey, true);
@@ -1474,8 +1360,7 @@ function askBlock_original(r, list, tokens) {
         const hitAns = tokens.length && (c.answers || []).some(function (a) { return showAnsNode(a) && searchHitNids.has(answerNidPrefix(a) + "-" + (a.recordKey || a.localIndex)); });
         const hitAsk = showAskNode(c) && searchHitNids.has(askNidPrefix(c) + "-" + (c.recordKey || c.localIndex));
         const openKids = ansOpenAll || forceOpenAsk.has(c.recordKey) || hitAns || (c.answers || []).some(showAnsNode);
-        const gapAsk = inOpenedGap(askNidPrefix(c) + "-" + (c.recordKey || c.localIndex), r.convKey);
-        if (hitMode && !hitAsk && !hitAns && !gapAsk && !inOpenedOlderHistory(askNidPrefix(c) + "-" + (c.recordKey || c.localIndex), r.convKey)) return "";
+        if (hitMode && !hitAsk && !hitAns) return "";
         if (!showAskNode(c) && !openKids) return "";
         return pttAskNode(c, tokens, openKids, "ask", r.convKey, true);
       }).join("");
@@ -1844,25 +1729,8 @@ function datetimeItemsHtml(items, tokens) {
     html.push(bannerRowHtml(g.session));
     const groupNodes = [];
     const emittedNids = new Set();
-    const firstNid = openedOlderHistory.get(String(g.convKey));
-    const olderNids = firstNid ? olderHistoryNids(g.convKey, firstNid).slice().reverse() : [];
-    const olderSet = new Set(olderNids);
-
-    // Reconstruct expanded gap contents from logical state whenever the
-    // datetime sliding window rebuilds this conversation's DOM.
     g.items.forEach(function (it) {
       const nid = datetimeItemNid(it);
-      const gap = gapAfter(nid, g.convKey);
-      if (gap && openedGaps.has(gap.key)) {
-        gap.nids.slice().reverse().forEach(function (gapNid) {
-          if (emittedNids.has(gapNid) || g.items.some(function (visibleIt) { return datetimeItemNid(visibleIt) === gapNid; })) return;
-          const template = document.createElement("template");
-          template.innerHTML = nodeHtmlFor(gapNid, g.convKey, tokens, false);
-          template.content.querySelectorAll(".ptt-node").forEach(function (el) { el.dataset.gapKey = gap.key; });
-          groupNodes.push(template.content.firstElementChild ? template.content.firstElementChild.outerHTML : template.innerHTML);
-          emittedNids.add(gapNid);
-        });
-      }
       if (!emittedNids.has(nid)) {
         groupNodes.push(pttAskNode({
           localIndex: it.localIndex,
@@ -1874,18 +1742,6 @@ function datetimeItemsHtml(items, tokens) {
           answers: it.answers || []
         }, tokens, (it.answers || []).some(showAnsNode), it.kind, g.convKey));
         emittedNids.add(nid);
-      }
-      // Older history is attached immediately after its first-hit anchor,
-      // not blindly appended at the end of the conversation tree.
-      if (firstNid === nid) {
-        olderNids.forEach(function (olderNid) {
-          if (emittedNids.has(olderNid) || g.items.some(function (visibleIt) { return datetimeItemNid(visibleIt) === olderNid; })) return;
-          const template = document.createElement("template");
-          template.innerHTML = nodeHtmlFor(olderNid, g.convKey, tokens, false);
-          template.content.querySelectorAll(".ptt-node").forEach(function (el) { el.dataset.olderHistoryKey = String(g.convKey); });
-          groupNodes.push(template.content.firstElementChild ? template.content.firstElementChild.outerHTML : template.innerHTML);
-          emittedNids.add(olderNid);
-        });
       }
     });
     html.push('<tr class="cmt-row" data-ck="' + esc(g.convKey) + '"><td colspan="6"><div class="ptt-tree">' + groupNodes.join("") + "</div></td></tr>");
@@ -2490,22 +2346,15 @@ document.documentElement.style.setProperty("--fold-visual-lines", String(Math.ma
 function seek(q) {
   if (!forceAll) forceAllActive = false;
   // These derived indexes are scoped to one search/render pass. Build lazily and
-  // reuse them across every item and gap rendered for the same conversation.
+  // reuse them across every item rendered for the same conversation.
   chatItemOrderCache.clear();
-  firstHitForChatCache.clear();
-  olderHistoryNidsCache.clear();
-  olderHistoryNidSetCache.clear();
   const unfoldQuery = String(q == null ? "" : q);
   const isNewQuery = lastUnfoldQuery !== unfoldQuery;
   if (lastUnfoldQuery !== null && isNewQuery) {
     // A genuinely new query starts with the default "Hit" policy per chat.
-    // Gap expansion is different: keep it for the browser session and let the
-    // stable NID boundary keys decide whether an expansion applies to a gap
-    // in this query. Explicit per-message choices also survive query changes.
+    // Explicit per-message choices survive query changes.
     //alert('lastUnfoldQuery !== null && isNewQuery');
     chatUnfoldModes.clear();
-    olderHistoryNidsCache.clear();
-    olderHistoryNidSetCache.clear();
     // m/n/p/q insertions are scoped to the current search only.
     navigationPinnedNids.clear();
   }
@@ -2802,8 +2651,15 @@ async function loadRecycle() {
   recycleChats = Array.from(chats.values());
 }
 
-async function loadLazy() {
+// Loads run one at a time, so quick clicks on the boxes can't interleave.
+let loadChain = Promise.resolve();
+function loadLazy() {
+  loadChain = loadChain.then(loadLazyNow);
+  return loadChain;
+}
+async function loadLazyNow() {
   rows = []; matched = []; shown = 0;
+  renderedCks.clear();
   if ($("titleView")) $("titleView").innerHTML = "";
   if ($("dateTimeView")) $("dateTimeView").innerHTML = "";
   datetimeItems = []; dtStart = dtEnd = 0;
@@ -3550,7 +3406,7 @@ function goToGlobalIndex(goAll) {
         // actually emit are valid Goto targets. Go All switches to All mode
         // below, so it can consider the answer even if it is not a search hit.
         const hitMode = tokens.length && (chatUnfoldModes.get(String(it.convKey)) || "hit") === "hit";
-        if (hitMode && !goAll && !searchHitNids.has(ansNid) && !inOpenedGap(ansNid, it.convKey)) return;
+        if (hitMode && !goAll && !searchHitNids.has(ansNid)) return;
         consider(ansNid, it.convKey);
       });
     });
@@ -3805,7 +3661,7 @@ function temporarilyRevealNavigationTarget(nid) {
 function chatNidShouldShow(nid, ck, tokens) {
   const mode = chatUnfoldModes.get(String(ck)) || "hit";
   if (!tokens.length || mode === "all") return true;
-  return searchHitNids.has(String(nid)) || inOpenedGap(nid, ck) || inOpenedOlderHistory(nid, ck);
+  return searchHitNids.has(String(nid));
 }
 
 function paneNode(pane, nid) {
@@ -4438,6 +4294,8 @@ function currentBagChronologicalIndex(bagId, keepCk) {
   return result;
 }
 
+
+
 async function navigateCurrentBagOffset(step, directionLabel) {
   cancelPendingExistingTimeSliderNavigation();
   if (!Number.isInteger(step) || step <= 0) {
@@ -4762,7 +4620,7 @@ bindGlobalOffsetControls();
         if (dirtyflag1)  dirtyflag1 = false;
 })();
 
-if (0) $("globalGotoBtn").addEventListener("click", function () { 
+if (0) $("bagNewestBtn").addEventListener("click", function () { 
 const newest = globalNidByIndex.get(globalNidByIndex.size);
   if (newest) {
     selectedNid = newest;
@@ -4777,7 +4635,7 @@ const newest = globalNidByIndex.get(globalNidByIndex.size);
  
  
  
-$("globalGotoBtn").addEventListener("click", function () {
+$("bagNewestBtn").addEventListener("click", function () {
   cancelPendingExistingTimeSliderNavigation();
 
   // Build/get the chronological index for the CURRENT bag only.
@@ -4815,7 +4673,7 @@ $("globalGotoBtn").addEventListener("click", function () {
  
  
  
-if (0) $("globalGotoBtn").addEventListener("click", function () { 
+if (0) $("bagNewestBtn").addEventListener("click", function () { 
 if (!globalNidByIndex.size) buildGlobalChronologicalIndex();
 dirtyflag1 = true;
   const newest = globalNidByIndex.get(globalNidByIndex.size);
@@ -5195,7 +5053,7 @@ function bindCheck(id, labelId, apply, key) {
     const o = {};
     o[key] = box.checked;
     chrome.storage.local.set(o);
-    seek($("q").value);
+    loadLazy();
   });
   return paint;
 }
@@ -5299,7 +5157,7 @@ if (wrap) wrap.scrollTop = 0;
   renderedCks.clear();
   const body = $("titleView");
   if (body) {
-  //body.querySelectorAll("tr[data-id][data-ck]").forEach(row => row.remove());
+  body.querySelectorAll("tr[data-id][data-ck]").forEach(row => row.remove());
     body.querySelectorAll(".ptt-node[data-nid]").forEach(function (node) { node.remove(); });
     body.querySelectorAll("tr.cmt-row").forEach(function (detail) { detail.remove(); });
   }
@@ -5309,6 +5167,18 @@ if (wrap) wrap.scrollTop = 0;
   
   $("status").textContent = "Cleared search and existing items.";
 };
+
+
+
+
+
+
+
+
+
+
+
+
 $("delBtn").onclick = async function () {
   if (!selectedId) return;
   await chrome.runtime.sendMessage({ type: "delete-record", id: selectedId });
@@ -5316,20 +5186,44 @@ $("delBtn").onclick = async function () {
   await loadLazy();
 };
 
+// name-fromYYYYMMDD-HHMMSS---toYYYYMMDD-HHMMSS.json, taken from the From/To
+// boxes. A blank box falls back to the oldest/newest item in the export.
+function rangedExportName(base, payload) {
+  const range = calendarRange();
+  let first = null, last = null;
+  payload.asks.concat(payload.answers).forEach(function (item) {
+    const ts = Number(item && item.ts) || 0;
+    if (!ts) return;
+    if (first == null || ts < first) first = ts;
+    if (last == null || ts > last) last = ts;
+  });
+  function stamp(ms) {
+    if (ms == null) return "unknown";
+    const d = new Date(ms);
+    const p = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" +
+      p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+  return base + "-from" + stamp(range.minTs != null ? range.minTs : first) +
+    "---to" + stamp(range.maxTs != null ? range.maxTs : last) + ".json";
+}
+
 $("exportBtn").onclick = async function () {
-  const payload = { records: await getAll(), asks: [], answers: [] };
-  asksByConv.forEach(function (list) {
-    list.forEach(function (c) {
+  // Read the database directly: the page may hold only the ticked types.
+  const items = await readItems(calendarRange(), true, true);
+  const payload = {
+    records: await getAll(),
+    asks: items.asks.map(function (c) {
       const copy = Object.assign({}, c);
       delete copy.answers;
-      payload.asks.push(copy);
-      payload.answers.push.apply(payload.answers, c.answers || []);
-    });
-  });
+      return copy;
+    }),
+    answers: items.answers
+  };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "ai-chat-ask-log.json";
+  a.download = rangedExportName("ai-chat-ask-log", payload);
   a.click();
 };
 $("importBtn").onclick = function () { $("fileInput").click(); };
