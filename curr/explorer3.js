@@ -2403,7 +2403,8 @@ function seek(q) {
       renderedCks.add(ck);
       const inBag = allowed.has(ck);
       const hiddenByBag = hiddenCks.has(ck);
-      row.hidden = hiddenByBag || !inBag;
+      //row.hidden = hiddenByBag || !inBag;
+      row.hidden = !inBag;
       const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
       if (row.hidden) {
         if (detail) detail.hidden = true;

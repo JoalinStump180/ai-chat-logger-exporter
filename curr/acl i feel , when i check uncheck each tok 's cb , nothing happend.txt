@@ -1,0 +1,37 @@
+i feel , when i check uncheck each tok 's cb , nothing happend 
+
+You're right, and it's mostly by design. Here is why it looks like nothing happens.
+
+The checkboxes only affect highlighting. tokenOn is read only in highlightText(), so unticking never changes which items match.
+The re-search doesn't repaint what's already on screen. The handler calls seek(sameQuery), so isNewQuery is false and the keepExisting branch runs. For a chat that is already rendered, that branch only adds hit nodes that are missing
+js
+const existing = detail.querySelector('.ptt-node[data-nid=...]');
+if (existing) {
+  if (!replace) return;    - skipped, so old highlight HTML stays
+  existing.remove();
+}
+
+replace comes from the replaceExistingNid checkbox. Unless that is ticked, the nodes in the title pane keep their old highlight spans.
+
+The only part that is rebuilt every time is the lower hit list (paintHits, which rewrites hitBody.innerHTML), so you might see a change there. If invalidateLowerPane is ticked, paintHits returns early and nothing changes anywhere.
+
+Quick test tick replaceExistingNid, then toggle a token. The title-pane highlights should now change.
+
+Fix so it works without that option add a one-shot flag in explorer3.js.
+
+js
+let forceReplaceOnce = false;    near tokenOn, line 209
+
+In paintTokenBar's change handler
+
+js
+tokenOn[Number(inp.dataset.tok)] = inp.checked;
+forceReplaceOnce = true;
+try { seek($(q).value); } finally { forceReplaceOnce = false; }
+
+In seek()'s keepExisting branch
+
+js
+const replace = forceReplaceOnce  ($(replaceExistingNid) && $(replaceExistingNid).checked);
+
+I haven't run this. One risk is that existing.remove() followed by nodeHtmlFor(...) rebuilds a hit ask-node with no child answers, which could drop answers that were attached under it. If you see that, a lighter option is to re-highlight in place by re-running highlightText on the text of the existing .ptt-node elements instead of replacing them. I can write that version if you want.

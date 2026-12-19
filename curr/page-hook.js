@@ -1,4 +1,4 @@
-(function () {
+if (0) (function () {
   "use strict";
   if (window.__aiChatLoggerHook) return;
   window.__aiChatLoggerHook = true;

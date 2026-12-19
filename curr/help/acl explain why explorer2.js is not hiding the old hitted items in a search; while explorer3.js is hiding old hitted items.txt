@@ -1,0 +1,63 @@
+hi  can u explain why explorer2.js is not hiding the old hitted items in a search; while explorer3.js is hiding old hitted items , ?  how to control this in explorer2/3 's src code   ?
+
+Reviewing the explorer scripts in the uploaded archive.
+
+I'll look inside the zip to find explorer2.js and explorer3.js and compare how each handles search hits.
+
+The difference is in seek(), in the keepExisting branch that decides what happens to the rows already on screen when you run a new search.
+
+
+
+
+explorer2.js (around line 2463)
+
+js
+row.hidden = false ;
+const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
+if (!inBag) {
+  if (detail) detail.hidden = false;   // chat did NOT match, but its detail is shown anyway
+}
+
+Every existing row is forced visible, even one whose chat is not in matched for the new query. The !inBag case only un-hides the detail, so chats from earlier searches stay on screen.
+
+explorer3.js (around line 2399)
+
+js
+const hiddenCks = new Set(source.filter(isChatHiddenByAnyBag).map(r => String(r.convKey)));
+...
+const inBag = allowed.has(ck);
+const hiddenByBag = hiddenCks.has(ck);
+row.hidden = hiddenByBag || !inBag;    // hide anything not matching now
+...
+if (row.hidden) { if (detail) detail.hidden = true; return; }
+
+
+
+
+
+Rows that don't match the current search, or that are hidden by a bag, are hidden along with their detail row. explorer3 also filters with !isChatHiddenByAnyBag(r) when building matched, so hidden-bag chats never become hits in the first place.
+
+Why the pane is never wiped: in both files, right after the let keepExisting = ... && !isNewQuery && ... line there is a second line:
+
+js
+keepExisting = !forceAll
+
+It overrides the first, so keepExisting is true for every non-forceAll search, including new queries. The pane is therefore never rebuilt, and the only thing that hides old results is the row.hidden logic above.
+
+How to control it in explorer2: replace the row.hidden = false; / if (!inBag) {...} part with explorer3's version:
+
+js
+const hiddenCks = new Set(source.filter(isChatHiddenByAnyBag).map(r => String(r.convKey))); // before the forEach
+...
+const inBag = allowed.has(ck);
+row.hidden = hiddenCks.has(ck) || !inBag;
+const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
+if (row.hidden) { if (detail) detail.hidden = true; return; }
+if (detail) { /* existing "inBag" code */ } else if (parsed.tokens.length) { /* existing create-detail code */ }
+
+If you want a real wipe on each new query, change the override to keepExisting = !forceAll && !isNewQuery. Then new queries clear titleView and rebuild it, while same-query refreshes such as bag switches still keep the pane.
+
+Not the cause: the gap/older-history code that explorer3 removed (openedGaps, openedOlderHistory) is effectively dead in explorer2. gapButtonHtml() starts with return "";, and nothing ever adds to those sets except the session restore.
+Not fixed by either version: inside a chat that still matches, hit nodes from the previous query are never removed, because the code only adds missing nids. To drop them, remove the chat's old .ptt-node elements before the hits.forEach, or tick replaceExistingNid to replace same-nid nodes only.
+
+If by "old hitted items" you meant something else, like the lower hit list, tell me what you see and I'll check that path.
