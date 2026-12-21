@@ -4771,17 +4771,35 @@ function selectedNodeTs() {
   });
   return it ? it.ts : null;
 }
-function hitsByTime() {
+
+
+function existingHitNidsInActivePane(requireDisplayed = false) {
+  const body = middleMode === "item" ? $("dateTimeView") : $("titleView");
+  const present = new Set();
+  if (!body) return present;
+  body.querySelectorAll(".ptt-node[data-nid], tr.item-row[data-nid]").forEach(function (el) {
+    if (requireDisplayed && !isItemDisplayed(el, body)) return;
+    const nid = String(el.dataset.nid || "");
+    if (nid) present.add(nid);
+  });
+  return present;
+}
+
+
+function hitsByTime(requireDisplayed = false) {
+  const present = existingHitNidsInActivePane(requireDisplayed);
   const seen = new Set();
   return hitList
     .filter(function (h) {
-      if (seen.has(h.nid)) return false;
-      seen.add(h.nid);
+      const nid = String(h.nid || "");
+      if (!nid || !present.has(nid) || seen.has(nid)) return false;
+      seen.add(nid);
       return true;
     })
     .slice()
     .sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
 }
+
 function jumpToHit(h) {
   if (!h) return;
   hitNavNid = h.nid;
@@ -4799,35 +4817,42 @@ function stepUniqueHit(delta) {
   const next = list[i + delta];
   if (next) jumpToHit(next);
 }
+
+
 $("prevHit").onclick = function () {
+  const list = hitsByTime();
+  if (!list.length) return;
   if (hitNavFresh === 1) {
     hitNavFresh = 0;
     const ts = selectedNodeTs();
-    const list = hitsByTime();
     if (ts == null) { stepUniqueHit(-1); return; }
     let prev = null;
     for (let i = 0; i < list.length; i++) {
       if ((list[i].ts || 0) <= ts && list[i].nid !== selectedNid) prev = list[i];
       else if ((list[i].ts || 0) > ts) break;
-    }	
-	console.log('in prevhit onclick prev is ',prev)
-    jumpToHit(prev);
+    }
+    if (prev) jumpToHit(prev);
     return;
   }
   stepUniqueHit(-1);
 };
 $("nextHit").onclick = function () {
+  const list = hitsByTime();
+  if (!list.length) return;
   if (hitNavFresh === 1) {
     hitNavFresh = 0;
     const ts = selectedNodeTs();
-    const list = hitsByTime();
     if (ts == null) { stepUniqueHit(1); return; }
     const next = list.find(function (h) { return (h.ts || 0) > ts; });
-    jumpToHit(next);
+    if (next) jumpToHit(next);
     return;
   }
   stepUniqueHit(1);
 };
+
+
+
+
 $("prevItem").onclick = function () { jumpItem(-1); };
 $("nextItem").onclick = function () { jumpItem(1); };
 $("prevExisting").onclick = function () { jumpExistingItem(-1); };
@@ -6704,7 +6729,7 @@ function addActionRecordToDb(actionType, nid, convKey) {
 }
 
 
-
+//jcxn : hol -gemini ---- Fixing IndexedDB Deletion Issues
 function prependActionRecordToNonEmptyPane(actionEntry) {
   const list = $("actionList");
   if (!list || list.querySelectorAll(".action-node").length === 0 || !actionEntry || !actionEntry.rec) return;

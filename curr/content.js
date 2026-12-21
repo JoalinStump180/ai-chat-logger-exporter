@@ -1071,7 +1071,7 @@ function getConversationId() {
   const hostname = (u.hostname || "").toLowerCase();
 
   // User can add more
-  const specialSites = ["chatgpt.com", "notebook.google.com", "gemini", "grok", "qwen", "claude"];
+  const specialSites = ["chatgpt.com", "notebook.google.com", "kimi.com", "gemini", "grok", "qwen", "claude"];
   const isSpecial = specialSites.some(tok => hostname.includes(tok));
 
   // Find the 3rd "/"
