@@ -677,29 +677,47 @@ function chatMatchesBag_original(r) {
   if (filter === "all") return true;
   return r.platform === filter;
 }
+// chatnamepattfilter: one line = space-separated tokens; a chat matches the line when
+// "chat url + chat name" contains ALL tokens (case-insensitive). Several lines = OR.
+function chatNamePattMatches(r, groups) {
+  const hay = (String(r.url || r.conversationId || "") + " " + String(r.title || "")).toLowerCase();
+  return groups.some(function (toks) { return toks.every(function (t) { return hay.indexOf(t) >= 0; }); });
+}
 function chatMatchesBagForId(r, bagId) {
   if (!r) return false;
   if (bagId === "favorites") return chatHasLiked(r);
   if (bagId === "recycle" || bagId === "all") return true;
-  if (r.platform === bagId) return true;
 
-  // Custom sidebar bags can match by platform or chat-id ranges.
+  // Custom sidebar bags can match by platform, chat-id ranges, or chat url+name tokens.
   const customRoute = (sideRoutes || []).find(function (item) { return item.id === bagId; });
-  if (customRoute && customRoute.text) {
-    const lines = customRoute.text.split(/\r\n|\n|\r/);
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (line.indexOf("platfilter:") === 0) {
-        const target = line.slice("platfilter:".length).trim();
-        if (target && r.platform === target) return true;
-      }
-      if (line.indexOf("chatidfilter:") === 0) {
-        const rangeSpec = line.slice("chatidfilter:".length).trim();
-        if (rangeSpec && chatIdInRanges(Number(r.id), rangeSpec)) return true;
+  if (!customRoute) return r.platform === bagId;
+
+  const lines = String(customRoute.text || "").split(/\r\n|\n|\r/);
+  let baseHit = r.platform === bagId;   // chats recorded under this item's own rule
+  let hasBaseLine = false;              // platfilter / chatidfilter lines present
+  const pattGroups = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line.indexOf("platfilter:") === 0) {
+      hasBaseLine = true;
+      const target = line.slice("platfilter:".length).trim();
+      if (target && r.platform === target) baseHit = true;
+    } else if (line.indexOf("chatidfilter:") === 0) {
+      hasBaseLine = true;
+      const rangeSpec = line.slice("chatidfilter:".length).trim();
+      if (rangeSpec && chatIdInRanges(Number(r.id), rangeSpec)) baseHit = true;
+    } else {
+      const m = line.match(/^chatnamepattfilter\s*:\s*(.*)$/i);
+      if (m) {
+        const toks = m[1].toLowerCase().split(/\s+/).filter(Boolean);
+        if (toks.length) pattGroups.push(toks);
       }
     }
   }
-  return false;
+  const pattOk = !pattGroups.length || chatNamePattMatches(r, pattGroups);
+  if (hasBaseLine) return baseHit && pattOk;          // pattern narrows the other lines
+  if (pattGroups.length) return pattOk;               // pattern alone selects from all chats
+  return baseHit;
 }
 // Names of the custom sidebar bags that contain this chat.
 function bagNamesFor(r) {
@@ -2780,6 +2798,93 @@ document.addEventListener("change", async function (e) {
   $("status").textContent = checkbox.checked ? "Conversation title locked." : "Conversation title unlocked.";
 });
 
+
+// ---- Lock/unlock titles of the current bag's chats by last-updated date range ----
+(function setupLockRangeTitles() {
+  const anchor = $("lockAllTitlesBtn");
+  if (!anchor || $("lockRangeTitlesBtn")) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "lockRangeTitlesBtn";
+  btn.textContent = "lockRange";
+  btn.title = "Lock or unlock titles of chats in the current bag whose last update falls in a date range";
+  anchor.insertAdjacentElement("afterend", btn);
+
+  function toDateInput(ts) {
+    if (ts == null) return "";
+    const d = new Date(ts);
+    const p = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+  }
+  function bagChats() {
+    if (filter === "recycle") return [];
+    return rows.filter(function (r) { return chatMatchesBag(r) && !isChatHiddenByAnyBag(r); });
+  }
+
+  btn.addEventListener("click", function () {
+    if (filter === "recycle") { $("status").textContent = "Pick a bag other than the recycle bin first."; return; }
+    if (document.getElementById("lockRangeDlg")) return;
+    const cal = calendarRange();
+    const ov = document.createElement("div");
+    ov.id = "lockRangeDlg";
+    ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;";
+    ov.innerHTML =
+      '<div style="background:#fff;color:#222;border:1px solid #888;border-radius:6px;padding:14px 16px;min-width:300px;font:13px sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35)">' +
+      '<div style="font-weight:bold;margin-bottom:8px">Lock titles by last-updated date</div>' +
+      '<div style="margin-bottom:6px">From <input type="date" id="lrFrom"> to <input type="date" id="lrTo"></div>' +
+      '<div style="margin-bottom:6px"><label><input type="radio" name="lrMode" value="lock" checked> Lock</label> ' +
+      '<label style="margin-left:10px"><input type="radio" name="lrMode" value="unlock"> Unlock</label></div>' +
+      '<div id="lrCount" style="margin-bottom:10px;color:#555"></div>' +
+      '<div style="text-align:right"><button type="button" id="lrCancel">Cancel</button> <button type="button" id="lrApply">Apply</button></div></div>';
+    document.body.appendChild(ov);
+    $("lrFrom").value = toDateInput(cal.minTs);
+    $("lrTo").value = toDateInput(cal.maxTs);
+
+    function targets() {
+      const mode = ov.querySelector('input[name="lrMode"]:checked').value;
+      const lo = parseBound($("lrFrom").value, false);
+      const hi = parseBound($("lrTo").value, true);
+      const all = bagChats();
+      const inRange = all.filter(function (r) {
+        const t = Number(rowTs(r)) || 0;
+        return (lo == null || t >= lo) && (hi == null || t <= hi);
+      });
+      const want = mode === "lock";
+      return { mode: mode, all: all.length, inRange: inRange.length,
+               list: inRange.filter(function (r) { return !!r.titleLocked !== want; }) };
+    }
+    function paint() {
+      const t = targets();
+      $("lrCount").textContent = t.all + " chats in this bag, " + t.inRange + " updated in range; " +
+        t.list.length + " will be " + (t.mode === "lock" ? "locked" : "unlocked") + ".";
+      $("lrApply").disabled = !t.list.length;
+    }
+    ov.addEventListener("input", paint);
+    ov.addEventListener("change", paint);
+    paint();
+    $("lrCancel").addEventListener("click", function () { ov.remove(); });
+    ov.addEventListener("mousedown", function (e) { if (e.target === ov) ov.remove(); });
+    $("lrApply").addEventListener("click", async function () {
+      const t = targets();
+      const lock = t.mode === "lock";
+      ov.remove();
+      let done = 0, failed = 0;
+      for (const r of t.list) {
+        $("status").textContent = (lock ? "Locking" : "Unlocking") + " titles… " + done + "/" + t.list.length;
+        let res = null;
+        try { res = await chrome.runtime.sendMessage({ type: "set-title-lock", convKey: r.convKey, locked: lock }); } catch (_) {}
+        if (res && res.ok && !res.error) {
+          r.titleLocked = lock;
+          done++;
+          document.querySelectorAll('input[data-title-lock][data-ck="' + CSS.escape(String(r.convKey)) + '"]')
+            .forEach(function (c) { c.checked = lock; });
+        } else failed++;
+      }
+      updateLockAllTitlesButton();
+      $("status").textContent = (lock ? "Locked " : "Unlocked ") + done + " title(s)" + (failed ? "; " + failed + " failed." : ".");
+    });
+  });
+})();
 
 function refreshChatTitle(ck, title) {
   const rec = rows.find(function (r) { return String(r.convKey) === String(ck); });
@@ -5506,6 +5611,7 @@ bindTimeBox("to");
 // before the asynchronous sidebar settings read completes.
 let sideRoutes = [];
 let hiddenBagIds = new Set();
+let hiddenSideItems = new Set();   // sidebar rows hidden from tab 1 (set in tab 4)
 let sideTarget = null;
 
 void initializeUiStateAndLoad();
@@ -5536,6 +5642,45 @@ function paintBagHideToggles() {
     toggle.checked = hiddenBagIds.has(bagId);
   });
 }
+// Tab 4: one checkbox per sidebar item (built-in and custom). Ticked = the row is shown in tab 1.
+// This hides only the row; it does not change which chats the item matches (see hiddenBagIds).
+function sideItemName(el) {
+  const n = el.querySelector(".bag-name");
+  return (n ? n.textContent : el.textContent).trim();
+}
+function applySideItemVisibility() {
+  const items = Array.from(document.querySelectorAll(".side-current-items [data-filter]"));
+  const ids = new Set(items.map(function (el) { return String(el.dataset.filter || ""); }));
+  const before = hiddenSideItems.size;
+  hiddenSideItems = new Set(Array.from(hiddenSideItems).filter(function (id) { return ids.has(id) && id !== "all"; }));
+  if (hiddenSideItems.size !== before) chrome.storage.local.set({ hiddenSideItems: Array.from(hiddenSideItems) });
+  items.forEach(function (el) {
+    el.style.display = hiddenSideItems.has(String(el.dataset.filter || "")) ? "none" : "";
+  });
+  paintSideItemTab(items);
+}
+function paintSideItemTab(items) {
+  const panel = $("tab4Items");
+  if (!panel) return;
+  panel.textContent = "";
+  (items || Array.from(document.querySelectorAll(".side-current-items [data-filter]"))).forEach(function (el) {
+    const id = String(el.dataset.filter || "");
+    const row = document.createElement("label");
+    row.title = id === "all" ? "All chats is always shown" : "Show this item in the Current tab";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !hiddenSideItems.has(id);
+    cb.disabled = id === "all";
+    cb.addEventListener("change", function () {
+      if (cb.checked) hiddenSideItems.delete(id); else hiddenSideItems.add(id);
+      chrome.storage.local.set({ hiddenSideItems: Array.from(hiddenSideItems) });
+      el.style.display = cb.checked ? "" : "none";
+    });
+    row.appendChild(cb);
+    row.appendChild(document.createTextNode(" " + sideItemName(el)));
+    panel.appendChild(row);
+  });
+}
 function paintSideRoutes() {
   document.querySelectorAll(".side .extra-route").forEach((el) => el.remove());
   const side = document.querySelector(".side-current-items");
@@ -5551,10 +5696,12 @@ function paintSideRoutes() {
   });
   paintBagHideToggles();
   refreshBagNames();
+  applySideItemVisibility();
 }
-chrome.storage.local.get(["sideRoutes", "hiddenBagIds"], function (bag) {
+chrome.storage.local.get(["sideRoutes", "hiddenBagIds", "hiddenSideItems"], function (bag) {
   sideRoutes = Array.isArray(bag.sideRoutes) ? bag.sideRoutes : [];
   hiddenBagIds = new Set(Array.isArray(bag.hiddenBagIds) ? bag.hiddenBagIds.map(String) : []);
+  hiddenSideItems = new Set(Array.isArray(bag.hiddenSideItems) ? bag.hiddenSideItems.map(String) : []);
   currentBagNavIndexCache.clear();
   paintSideRoutes();
   // The first data load may have searched before these preferences arrived.
@@ -5837,7 +5984,9 @@ $("routeSave").addEventListener("click", function () {
   if (!item) return;
   item.text = $("routeText").value;
   chrome.storage.local.set({ sideRoutes: sideRoutes });
+  currentBagNavIndexCache.clear();
   refreshBagNames();
+  if (filter === item.id && typeof applyBagFilter === "function") applyBagFilter();
   $("routeBox").hidden = true;
 });
 $("routeClose").addEventListener("click", function () { $("routeBox").hidden = true; });
