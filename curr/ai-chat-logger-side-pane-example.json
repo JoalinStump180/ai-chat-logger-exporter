@@ -1,0 +1,66 @@
+{
+  "format": "ai-chat-logger-side-pane",
+  "version": 1,
+  "sideRoutes": [
+    {
+      "id": "route-1791371215677",
+      "name": "gemini notebook",
+      "text": "onMsg:https://notebook.google.com/notebook"
+    },
+    {
+      "id": "route-1791374972739",
+      "name": "google",
+      "text": "onMsg:https://www.google.com\nplatfilter:route-1791374972739\n"
+    },
+    {
+      "id": "route-1791375148654",
+      "name": "youtube",
+      "text": "onMsg:https://www.youtube.com\nbldiv:comment\n//platfilter:chatgpt\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+    },
+    {
+      "id": "route-1792639154483",
+      "name": "https://chat.qwen.ai/",
+      "text": "onMsg:https://chat.qwen.ai\nonMsg:https://www.baidu.com"
+    },
+    {
+      "id": "route-1792932490387",
+      "name": "----my-custom-bag-1",
+      "text": "chatidfilter:139,54,57"
+    },
+    {
+      "id": "route-1793547075073",
+      "name": "https://claude.ai/",
+      "text": "onMsg:https://claude.ai"
+    },
+    {
+      "id": "route-1793732656300",
+      "name": "gemini",
+      "text": "onMsg:https://gemini.google.com\n\n"
+    },
+    {
+      "id": "route-1793733010638",
+      "name": "chatgpt",
+      "text": "onMsg:https://chatgpt.com\n"
+    },
+    {
+      "id": "route-1793802470773",
+      "name": "grok",
+      "text": "onMsg:https://grok.com"
+    },
+    {
+      "id": "route-1793867934979",
+      "name": "1 ---- localpages",
+      "text": "onMsg:file:///V:\nonMsg:V:"
+    },
+    {
+      "id": "route-1795062733649",
+      "name": "2",
+      "text": ""
+    },
+    {
+      "id": "route-1795062736841",
+      "name": "3",
+      "text": ""
+    }
+  ]
+}
