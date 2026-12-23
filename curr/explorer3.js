@@ -4432,7 +4432,8 @@ async function navigateCurrentBagOffset(step, directionLabel) {
     return;
   }
   // Always rebuild, so bag edits and new items are picked up.
-  currentBagNavIndexCache.delete(bagId + "|" + convKey);
+  // no Always rebuild, so bag edits and new items are picked up.
+  //currentBagNavIndexCache.delete(bagId + "|" + convKey);
   const bagIndex = currentBagChronologicalIndex(bagId, convKey);
   const startPosition = bagIndex.positionByNid.get(startNid);
   if (startPosition == null) {
