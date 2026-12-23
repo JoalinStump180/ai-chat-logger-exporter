@@ -247,7 +247,7 @@ function renderTitleReview() {
     check.type = "checkbox";
     check.checked = !!row.selected;
     check.disabled = !eligible;
-    check.title = !row.matched ? "No matching chat row in the selected bag" : (row.titleLocked && !$("overrideTitleLocks").checked ? "Locked — enable override to select" : "Select this title update");
+    check.title = !row.matched ? "No matching local conversation record" : (row.titleLocked && !$("overrideTitleLocks").checked ? "Locked — enable override to select" : "Select this title update");
     check.addEventListener("change", () => { row.selected = check.checked; renderTitleReview(); });
     const body = document.createElement("div");
     const before = document.createElement("div");
@@ -262,11 +262,11 @@ function renderTitleReview() {
     body.append(before, after, detail);
     const status = document.createElement("div");
     status.className = "review-status" + (row.titleLocked ? " locked" : "");
-    status.textContent = !row.matched ? "Not in selected bag" : (row.beforeTitle === row.afterTitle ? "In bag · no change" : (row.titleLocked ? "In bag · locked" : "In selected bag"));
+    status.textContent = !row.matched ? "Not in local DB" : (row.beforeTitle === row.afterTitle ? "No change" : (row.titleLocked ? "Locked" : "Matched"));
     item.append(check, body, status);
     root.appendChild(item);
   });
-  $("titleReviewCount").textContent = `${titleReviewRows.length} discovered · ${titleReviewRows.filter(r => r.matched).length} found in selected bag · ${selectedCount} selected`;
+  $("titleReviewCount").textContent = `${titleReviewRows.length} discovered · ${titleReviewRows.filter(r => r.matched).length} local matches · ${selectedCount} selected`;
   $("applyTitlesBtn").disabled = selectedCount === 0;
 }
 
@@ -329,7 +329,7 @@ $("discoverTitlesBtn").addEventListener("click", async () => {
     $("titleReviewWrap").hidden = false;
     renderTitleReview();
     const matched = titleReviewRows.filter(r => r.matched).length;
-    titleWizardStatus(`${candidates.length} discovered · ${matched} found in selected bag · ${preview.bagRowCount ?? "?"} local chat row(s) in bag · target: ${targetPlatform}`);
+    titleWizardStatus(`${candidates.length} discovered · ${matched} matching local records · target: ${targetPlatform}`);
   } catch (err) {
     titleWizardStatus("Error: " + err.message);
   } finally {
@@ -348,7 +348,7 @@ $("applyTitlesBtn").addEventListener("click", async () => {
     const result = await sendBg({
       type: "apply-bulk-conversation-titles",
       overrideLocked: $("overrideTitleLocks").checked,
-      rows: selected.map((row) => ({ convKey: row.convKey, recordId: row.recordId, expectedTitle: row.beforeTitle, title: row.afterTitle }))
+      rows: selected.map((row) => ({ convKey: row.convKey, expectedTitle: row.beforeTitle, title: row.afterTitle }))
     });
     if (!result || !result.ok) throw new Error(result && result.error || "Bulk update failed");
     titleWizardStatus(`Finished: ${result.updated} updated · ${result.skipped} skipped · ${result.conflicts} conflicts · ${result.missing} missing`);

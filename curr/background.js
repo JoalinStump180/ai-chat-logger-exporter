@@ -787,73 +787,70 @@ async function setConversationTitle(payload) {
   return { ok: true, convKey, title: rec.title, titleLocked: !!rec.titleLocked };
 }
 
+function bareConversationId(id) {
+  const s = String(id || "").trim().split("#")[0].replace(/\/+$/, "");
+  const m = s.match(/(?:^|\/)(?:c|app|chat|conversation)\/([^\/]+)$/i);
+  return m ? m[1] : s;
+}
+
 async function previewBulkConversationTitles(payload) {
   const platform = String(payload.platform || "").trim();
   const prefix = String(payload.prefix || "");
-  if (!platform) return { ok: false, error: "missing target platform / bag" };
+  if (!platform) return { ok: false, error: "missing target platform" };
   if (!prefix.trim()) return { ok: false, error: "prefix cannot be empty" };
   const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
-
-  // Treat the selected bag/route as the scope. Inspect its actual conversation
-  // rows by platform + conversationId instead of depending only on the byConv
-  // index. This also finds rows whose stored convKey is stale or inconsistent.
-  const bagRows = (await getAllRecords()).filter((rec) =>
-    String(rec && rec.platform || "").trim() === platform
-  );
-  const rowByConversationId = new Map();
-  for (const rec of bagRows) {
-    const id = String(rec && rec.conversationId || "").trim();
-    if (id && !rowByConversationId.has(id)) rowByConversationId.set(id, rec);
-  }
-
   const rows = [];
+  const byBareId = new Map();
+  for (const r of await getAllRecords()) {
+    if (r.platform !== platform) continue;
+    const key = bareConversationId(r.conversationId);
+    if (!byBareId.has(key)) byBareId.set(key, []);
+    byBareId.get(key).push(r);
+  }
   for (const candidate of candidates) {
     const conversationId = String(candidate && candidate.id || "").trim();
     if (!conversationId) continue;
-    const fallbackConvKey = makeConvKey(platform, conversationId);
-    const rec = rowByConversationId.get(conversationId) || null;
-    if (!rec) {
+    const recs = byBareId.get(bareConversationId(conversationId)) || [];
+    if (!recs.length) {
       rows.push({
-        convKey: fallbackConvKey, platform, conversationId,
+        convKey: makeConvKey(platform, conversationId), platform, conversationId,
         discoveredTitle: String(candidate.title || ""),
         beforeTitle: String(candidate.title || ""),
         afterTitle: prefix + (/\s$/.test(prefix) ? "" : " ") + String(candidate.title || ""),
         titleLocked: false,
-        matched: false, matchSource: "selected-bag-scan", selected: false,
+        matched: false, selected: false,
         url: candidate.url || ""
       });
       continue;
     }
-    const beforeTitle = String(rec.title || "");
-    const afterTitle = prefix + (/\s$/.test(prefix) ? "" : " ") + beforeTitle;
-    rows.push({
-      convKey: String(rec.convKey || fallbackConvKey),
-      recordId: rec.id,
-      platform, conversationId,
-      discoveredTitle: String(candidate.title || ""),
-      beforeTitle, afterTitle,
-      titleLocked: !!rec.titleLocked,
-      matched: true, matchSource: "selected-bag-row",
-      selected: !rec.titleLocked && afterTitle !== beforeTitle,
-      url: rec.url || candidate.url || ""
-    });
+    // One chat can exist under both "c/<id>" and "<id>": list every record.
+    for (const rec of recs) {
+      const beforeTitle = String(rec.title || "");
+      const afterTitle = prefix + (/\s$/.test(prefix) ? "" : " ") + beforeTitle;
+      rows.push({
+        convKey: rec.convKey, platform, conversationId: rec.conversationId,
+        discoveredTitle: String(candidate.title || ""),
+        beforeTitle, afterTitle,
+        titleLocked: !!rec.titleLocked,
+        matched: true,
+        selected: !rec.titleLocked && afterTitle !== beforeTitle,
+        url: rec.url || candidate.url || ""
+      });
+    }
   }
-  return { ok: true, rows, platform, prefix, bagRowCount: bagRows.length };
+  return { ok: true, rows, platform, prefix };
 }
 
 async function updateConversationTitleIfUnchanged(item, overrideLocked) {
   const convKey = String(item && item.convKey || "");
-  const recordId = item && item.recordId;
   const expectedTitle = String(item && item.expectedTitle || "");
   const title = String(item && item.title || "");
-  if ((!convKey && recordId == null) || !title) return { status: "skipped", reason: "invalid row", convKey };
+  if (!convKey || !title) return { status: "skipped", reason: "invalid row", convKey };
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
-    // Prefer the exact IndexedDB row discovered in the selected bag. Older
-    // preview payloads remain compatible through the byConv-index fallback.
-    const req = recordId != null ? store.get(recordId) : store.index("byConv").get(convKey);
+    const req = store.index("byConv").get(convKey);
     let result = { status: "missing", convKey };
     req.onsuccess = () => {
       const rec = req.result;
