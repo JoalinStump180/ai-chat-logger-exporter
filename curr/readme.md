@@ -416,3 +416,16 @@ Unlike `onMsg:`, editing this line on a page that already matched a rule takes e
 
 
 
+
+## Bulk chat-title prefix wizard (added in this build)
+
+The Manual Sync window now includes a separate **Bulk chat-title prefix wizard**. It does not fetch conversation turns and does not alter the existing Log selected workflow.
+
+- **Approach 1 — API listing:** lists ChatGPT or Grok conversations and filters by `updatedAt` (last activity) using an inclusive local-calendar date range. The date inputs default to the first day of the current month through today. ChatGPT requests are ordered by update time; the listing stops once it reaches records older than the selected start date.
+- **Approach 2 — DOM:** reads conversation links on the active ChatGPT, Gemini, or Grok page. Gemini defaults to this mode because no Gemini API-listing fetcher exists in this project. The optional **Simulate scrolling** checkbox scrolls the likely conversation-list container, collects additional rendered links, then restores the original scroll position. Scrolling is bounded to 40 steps.
+- **Preview:** each discovered conversation is matched to the local record using the existing `platform|conversationId` key. The review list shows before/after titles and an individual checkbox. Select all / Select none are available. Records without a local match are displayed but cannot be selected.
+- **Locks:** locked records are not selected by default. Enabling **Override locked titles** makes them selectable for this operation; their `titleLocked` flag remains unchanged.
+- **Apply safety:** the background process re-reads each record and compares its current title with the previewed title before writing. Changed records are reported as conflicts. The operation updates `titleUpdatedAt` but intentionally preserves `updatedAt`, so renaming does not falsify last-activity filtering.
+- **Prefix behavior:** the prefix is prepended to the complete current local title. An exact prefix already at the beginning is not duplicated; already-prefixed rows are marked as no-change and cannot be selected. Existing different prefixes are retained as part of the title.
+
+**Platform coverage:** API discovery is currently available for ChatGPT and Grok through the existing fetcher registry. Gemini can be discovered through DOM mode; this build does not add a Gemini API-listing implementation. DOM mode is limited to conversations whose links are exposed in the active page's DOM, even when simulated scrolling is enabled.

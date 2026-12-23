@@ -787,6 +787,118 @@ async function setConversationTitle(payload) {
   return { ok: true, convKey, title: rec.title, titleLocked: !!rec.titleLocked };
 }
 
+async function previewBulkConversationTitles(payload) {
+  const platform = String(payload.platform || "").trim();
+  const prefix = String(payload.prefix || "");
+  if (!platform) return { ok: false, error: "missing target platform / bag" };
+  if (!prefix.trim()) return { ok: false, error: "prefix cannot be empty" };
+  const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+
+  // Treat the selected bag/route as the scope. Inspect its actual conversation
+  // rows by platform + conversationId instead of depending only on the byConv
+  // index. This also finds rows whose stored convKey is stale or inconsistent.
+  const bagRows = (await getAllRecords()).filter((rec) =>
+    String(rec && rec.platform || "").trim() === platform
+  );
+  const rowByConversationId = new Map();
+  for (const rec of bagRows) {
+    const id = String(rec && rec.conversationId || "").trim();
+    if (id && !rowByConversationId.has(id)) rowByConversationId.set(id, rec);
+  }
+
+  const rows = [];
+  for (const candidate of candidates) {
+    const conversationId = String(candidate && candidate.id || "").trim();
+    if (!conversationId) continue;
+    const fallbackConvKey = makeConvKey(platform, conversationId);
+    const rec = rowByConversationId.get(conversationId) || null;
+    if (!rec) {
+      rows.push({
+        convKey: fallbackConvKey, platform, conversationId,
+        discoveredTitle: String(candidate.title || ""),
+        beforeTitle: String(candidate.title || ""),
+        afterTitle: prefix + (/\s$/.test(prefix) ? "" : " ") + String(candidate.title || ""),
+        titleLocked: false,
+        matched: false, matchSource: "selected-bag-scan", selected: false,
+        url: candidate.url || ""
+      });
+      continue;
+    }
+    const beforeTitle = String(rec.title || "");
+    const afterTitle = prefix + (/\s$/.test(prefix) ? "" : " ") + beforeTitle;
+    rows.push({
+      convKey: String(rec.convKey || fallbackConvKey),
+      recordId: rec.id,
+      platform, conversationId,
+      discoveredTitle: String(candidate.title || ""),
+      beforeTitle, afterTitle,
+      titleLocked: !!rec.titleLocked,
+      matched: true, matchSource: "selected-bag-row",
+      selected: !rec.titleLocked && afterTitle !== beforeTitle,
+      url: rec.url || candidate.url || ""
+    });
+  }
+  return { ok: true, rows, platform, prefix, bagRowCount: bagRows.length };
+}
+
+async function updateConversationTitleIfUnchanged(item, overrideLocked) {
+  const convKey = String(item && item.convKey || "");
+  const recordId = item && item.recordId;
+  const expectedTitle = String(item && item.expectedTitle || "");
+  const title = String(item && item.title || "");
+  if ((!convKey && recordId == null) || !title) return { status: "skipped", reason: "invalid row", convKey };
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    const store = tx.objectStore(STORE);
+    // Prefer the exact IndexedDB row discovered in the selected bag. Older
+    // preview payloads remain compatible through the byConv-index fallback.
+    const req = recordId != null ? store.get(recordId) : store.index("byConv").get(convKey);
+    let result = { status: "missing", convKey };
+    req.onsuccess = () => {
+      const rec = req.result;
+      if (!rec) {
+        result = { status: "missing", convKey };
+        return;
+      }
+      if (String(rec.title || "") !== expectedTitle) {
+        result = { status: "conflict", convKey, currentTitle: rec.title || "" };
+        return;
+      }
+      if (rec.titleLocked && !overrideLocked) {
+        result = { status: "locked", convKey };
+        return;
+      }
+      rec.title = title;
+      rec.titleUpdatedAt = Date.now();
+      // Preserve rec.updatedAt: it represents conversation activity, not title-edit time.
+      store.put(rec);
+      result = { status: "updated", convKey, title: rec.title, titleLocked: !!rec.titleLocked };
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("title update transaction aborted"));
+  });
+}
+
+async function applyBulkConversationTitles(payload) {
+  const overrideLocked = !!payload.overrideLocked;
+  const requested = Array.isArray(payload.rows) ? payload.rows : [];
+  const results = [];
+  let updated = 0, skipped = 0, conflicts = 0, missing = 0;
+  for (const item of requested) {
+    const result = await updateConversationTitleIfUnchanged(item, overrideLocked);
+    results.push(result);
+    if (result.status === "updated") updated++;
+    else if (result.status === "conflict") conflicts++;
+    else if (result.status === "missing") missing++;
+    else skipped++;
+  }
+  if (updated) await refreshCache();
+  return { ok: true, updated, skipped, conflicts, missing, results };
+}
+
 async function setConversationTitleLock(payload) {
   const convKey = String(payload.convKey || "");
   if (!convKey) return { ok: false, error: "missing conversation key" };
@@ -864,6 +976,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg && msg.type === "set-conversation-title") {
     setConversationTitle(msg).then(sendResponse).catch((err) => sendResponse({ error: String(err) }));
+    return true;
+  }
+  if (msg && msg.type === "preview-bulk-conversation-titles") {
+    previewBulkConversationTitles(msg).then(sendResponse).catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+  if (msg && msg.type === "apply-bulk-conversation-titles") {
+    applyBulkConversationTitles(msg).then(sendResponse).catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
   if (msg && msg.type === "set-title-lock") {

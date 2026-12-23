@@ -76,15 +76,18 @@
   
   
   
-    let host = location.hostname;
-  let platform =
-  
+    const host = location.hostname;
+  // Keep the provider/site identity stable even when a custom sideRoute assigns
+  // a different local database platform ID below.
+  const sitePlatform =
     host.includes("gemini") ? "gemini" :
     host.includes("grok") || host === "x.com" ? "grok" :
     (host.includes("chatgpt") || host.includes("openai")) ? "chatgpt" :
-    //(host.includes("notebook") || host.includes("notebook")) ? "notebook" :
     null;
-    let hit;
+  let platform = sitePlatform; // local record identity; may become a custom route ID
+  let hit;
+  let resolveRouteReady;
+  const routeReady = new Promise((resolve) => { resolveRouteReady = resolve; });
     
     
   
@@ -353,8 +356,9 @@ if (0)  document.addEventListener("paste", (e) => {
         return m && location.href.startsWith(m[1]);
       }));
        hit = findRouteHit(rules);
-      if (!hit) return;
+      if (!hit) { resolveRouteReady(); return; }
         platform = hit.id;
+        resolveRouteReady();
       // Optional per-route ancestor filters:
       //   wldiv:token, div.classPart, div#idPart
       //   bldiv:token, div.classPart, div#idPart
@@ -723,7 +727,7 @@ if (flags.flag2) {
     return s || "unknown";
   }
 
-  async function listGrokSessions(limit) {
+  async function listGrokSessions(limit, range) {
     const out = [];
     let pageToken;
     while (out.length < limit) {
@@ -733,17 +737,24 @@ if (flags.flag2) {
       const res = await fetch(url, { credentials: "include", headers: { accept: "application/json" } });
       if (!res.ok) throw new Error("grok list " + res.status);
       const data = await res.json();
+      let reachedOlderThanRange = false;
       for (const c of data.conversations || []) {
         if (!c.conversationId) continue;
+        const updatedAt = c.modifyTime || "";
+        if (range && range.from && parseSessionTimestamp(updatedAt) > 0 && parseSessionTimestamp(updatedAt) < range.from) {
+          reachedOlderThanRange = true;
+          break;
+        }
         out.push({
           id: c.conversationId,
           title: c.title || "(untitled)",
           createdAt: c.createTime || "",
-          updatedAt: c.modifyTime || "",
+          updatedAt,
           url: "https://grok.com/c/" + c.conversationId
         });
         if (out.length >= limit) break;
       }
+      if (reachedOlderThanRange) break;
       pageToken = data.nextPageToken || undefined;
       if (!pageToken) break;
     }
@@ -791,7 +802,7 @@ if (flags.flag2) {
     };
   }
 
-  async function listChatGPTSessions(limit) {
+  async function listChatGPTSessions(limit, range) {
     const sess = await fetch("https://chatgpt.com/api/auth/session", {
       credentials: "include",
       headers: { accept: "application/json" }
@@ -812,17 +823,24 @@ if (flags.flag2) {
       if (!res.ok) throw new Error("chatgpt list " + res.status);
       const data = await res.json();
       const items = data.items || [];
+      let reachedOlderThanRange = false;
       for (const it of items) {
         if (!it.id) continue;
+        const updatedAt = it.update_time || "";
+        if (range && range.from && parseSessionTimestamp(updatedAt) > 0 && parseSessionTimestamp(updatedAt) < range.from) {
+          reachedOlderThanRange = true;
+          break;
+        }
         out.push({
           id: it.id,
           title: it.title || "(untitled)",
           createdAt: it.create_time || "",
-          updatedAt: it.update_time || "",
+          updatedAt,
           url: "https://chatgpt.com/c/" + it.id
         });
         if (out.length >= limit) break;
       }
+      if (reachedOlderThanRange) break;
       if (!items.length) break;
       offset += items.length;
     }
@@ -899,15 +917,139 @@ if (flags.flag2) {
     return null;
   }
 
+  function parseSessionTimestamp(value) {
+    if (value == null || value === "") return 0;
+    if (typeof value === "number" || /^\d+(?:\.\d+)?$/.test(String(value))) {
+      const n = Number(value);
+      return n < 1e12 ? n * 1000 : n;
+    }
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  function collectDomConversationLinks() {
+    const found = new Map();
+    const anchors = Array.from(document.querySelectorAll("a[href]"));
+    for (const a of anchors) {
+      let u;
+      try { u = new URL(a.href, location.href); } catch (_) { continue; }
+      const path = u.pathname;
+      let id = "";
+      if (sitePlatform === "chatgpt") {
+        const m = path.match(/^\/(?:g\/[^/]+\/)?c\/([^/?#]+)/i);
+        if (m) id = m[1];
+      } else if (sitePlatform === "gemini") {
+        const m = path.match(/^\/app\/([^/?#]+)/i);
+        if (m) id = m[1];
+      } else if (sitePlatform === "grok") {
+        const m = path.match(/^\/(?:c|chat|conversation)\/([^/?#]+)/i);
+        if (m) id = m[1];
+      }
+      if (!id) continue;
+      const title = String(a.innerText || a.getAttribute("aria-label") || a.getAttribute("title") || "").trim();
+      const key = platform + "|" + id;
+      const old = found.get(key);
+      if (!old || (title && (!old.title || title.length > old.title.length))) {
+        found.set(key, {
+          id,
+          platform,
+          title: title || id,
+          createdAt: "",
+          updatedAt: "",
+          url: u.origin + u.pathname,
+          source: "dom"
+        });
+      }
+    }
+    return found;
+  }
+
+  async function discoverDomConversations(simulateScroll) {
+    if (!sitePlatform) throw new Error("Cannot determine the AI provider from this tab's hostname");
+    const original = collectDomConversationLinks();
+    if (!simulateScroll) return Array.from(original.values());
+
+    // Find the most useful scrollable ancestor containing a conversation link.
+    const firstLink = Array.from(document.querySelectorAll("a[href]")).find((a) => {
+      try {
+        const u = new URL(a.href, location.href);
+        return sitePlatform === "chatgpt" ? /\/c\//.test(u.pathname) :
+          sitePlatform === "gemini" ? /\/app\//.test(u.pathname) : /\/(?:c|chat|conversation)\//.test(u.pathname);
+      } catch (_) { return false; }
+    });
+    let scroller = null;
+    for (let el = firstLink; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight + 80 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+        if (!scroller || el.scrollHeight > scroller.scrollHeight) scroller = el;
+      }
+    }
+    if (!scroller) {
+      scroller = Array.from(document.querySelectorAll("body *"))
+        .filter((el) => el.scrollHeight > el.clientHeight + 120 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))
+        .sort((a, b) => b.scrollHeight - a.scrollHeight)[0] || null;
+    }
+    if (!scroller) return Array.from(original.values());
+
+    const originalTop = scroller.scrollTop;
+    let stableRounds = 0;
+    let previousCount = original.size;
+    try {
+      for (let i = 0; i < 40; i++) {
+        scroller.scrollTop = Math.min(scroller.scrollTop + Math.max(300, Math.floor(scroller.clientHeight * 0.8)), scroller.scrollHeight);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        for (const [key, row] of collectDomConversationLinks()) original.set(key, row);
+        if (original.size === previousCount) stableRounds++; else stableRounds = 0;
+        previousCount = original.size;
+        if (stableRounds >= 4 || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) break;
+      }
+    } finally {
+      scroller.scrollTop = originalTop;
+    }
+    return Array.from(original.values());
+  }
+
+  async function discoverTitleCandidates(msg) {
+    // The custom route lookup is asynchronous; wait so local DB matching always
+    // uses the same route ID that normal logging uses.
+    await routeReady;
+    if (msg.mode === "dom") return discoverDomConversations(!!msg.simulateScroll);
+    const fid = resolveFetcher(msg.fetcher);
+    if (sitePlatform && fid && sitePlatform !== fid) {
+      throw new Error("The selected API fetcher (" + fid + ") does not match the active provider (" + sitePlatform + "). Switch to the matching AI account tab, or use DOM discovery on this page.");
+    }
+    const f = fid && FETCHERS[fid];
+    if (!f || !f.list) {
+      throw new Error("No API listing fetcher for this platform. Gemini currently supports DOM discovery; use Approach 2.");
+    }
+    const from = new Date(String(msg.dateFrom || "").slice(0, 10) + "T00:00:00").getTime();
+    const to = new Date(String(msg.dateTo || "").slice(0, 10) + "T23:59:59.999").getTime();
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from > to) throw new Error("Invalid last-activity date range");
+    const result = await f.list(10000, { from, to });
+    const rows = Array.isArray(result) ? result : (result && result.out) || [];
+    return rows.filter((row) => {
+      const updated = parseSessionTimestamp(row.updatedAt);
+      return updated > 0 && updated >= from && updated <= to;
+    }).map((row) => ({ ...row, platform, source: "api" }));
+  }
+
   chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
     if (!msg || !msg.type) return;
 
+    if (msg.type === "discover-title-candidates") {
+      discoverTitleCandidates(msg)
+        .then((rows) => sendResponse({ ok: true, rows, platform, sitePlatform, account: detectAccount() }))
+        .catch((err) => sendResponse({ ok: false, error: String(err && err.message || err) }));
+      return true;
+    }
+
     if (msg.type === "get-fetchers") {
-      const list = Object.keys(FETCHERS).map(function (id) {
-        return { id: id, label: FETCHERS[id].label || id };
+      routeReady.then(() => {
+        const list = Object.keys(FETCHERS).map(function (id) {
+          return { id: id, label: FETCHERS[id].label || id };
+        });
+        const suggested = resolveFetcher(null);
+        sendResponse({ ok: true, fetchers: list, suggested: suggested, platform: platform, sitePlatform: sitePlatform });
       });
-      const suggested = resolveFetcher(null);
-      sendResponse({ ok: true, fetchers: list, suggested: suggested, platform: platform });
       return true;
     }
 

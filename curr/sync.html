@@ -16,7 +16,23 @@
     .st.err { color: #c22; }
     .st.run { color: #06c; }
     footer { padding: 10px 12px; display: flex; gap: 8px; }
-    button { font: 13px "Segoe UI", sans-serif; padding: 4px 10px; }
+    button { font: 13px "Segoe UI", sans-serif; padding: 4px 10px; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    .title-wizard { margin: 12px; padding: 12px; background: #fff; border: 1px solid #d8d8d8; border-radius: 6px; }
+    .wizard-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .wizard-grid { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin:8px 0; }
+    .wizard-grid label, .wizard-line { display:flex; flex-direction:column; gap:3px; font-size:12px; color:#444; }
+    .wizard-grid input, .wizard-grid select { box-sizing:border-box; width:100%; min-height:26px; }
+    .wizard-actions { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin:9px 0; }
+    #titleReview { max-height: 380px; overflow:auto; border:1px solid #eee; }
+    .review-row { display:grid; grid-template-columns: 28px minmax(0,1fr) 90px; gap:7px; padding:8px; border-bottom:1px solid #eee; align-items:start; }
+    .review-row .before { color:#333; overflow-wrap:anywhere; }
+    .review-row .after { color:#087a52; margin-top:3px; overflow-wrap:anywhere; }
+    .review-row .detail { color:#777; font-size:11px; margin-top:3px; overflow-wrap:anywhere; }
+    .review-status { text-align:right; font-size:11px; color:#666; }
+    .locked { color:#a65b00; }
+    .muted { color:#777; font-size:11px; }
+    @media (max-width:560px) { .wizard-grid { grid-template-columns:1fr; } .review-row { grid-template-columns:24px minmax(0,1fr) 65px; } }
   </style>
 </head>
 <body>
@@ -44,6 +60,43 @@
     <label><input type="checkbox" id="overwriteText" /> Overwrite ask# / ans# text for the same uid</label>
     <span id="foot"></span>
   </footer>
+
+  <section class="title-wizard" id="titleWizard">
+    <div class="wizard-head"><b>Bulk chat-title prefix wizard</b><span class="muted">Separate from conversation logging</span></div>
+    <div class="wizard-grid">
+      <label>Discovery method
+        <select id="titleDiscoveryMode">
+          <option value="api">Approach 1 — API listing (last activity)</option>
+          <option value="dom">Approach 2 — Current-page DOM</option>
+        </select>
+      </label>
+      <label>Title prefix
+        <input id="titlePrefix" type="text" placeholder="e.g. [Work]" />
+      </label>
+      <label id="dateFromWrap">Last activity from
+        <input id="titleDateFrom" type="date" />
+      </label>
+      <label id="dateToWrap">Last activity to
+        <input id="titleDateTo" type="date" />
+      </label>
+    </div>
+    <label id="simulateScrollWrap" style="display:none;"><input id="simulateScroll" type="checkbox" /> Simulate scrolling in the conversation sidebar to discover more chats</label>
+    <div class="wizard-actions">
+      <label><input type="checkbox" id="overrideTitleLocks" /> Override locked titles</label>
+      <button type="button" id="discoverTitlesBtn">Discover &amp; preview</button>
+      <span id="titleWizardStatus" class="muted"></span>
+    </div>
+    <div id="titleReviewWrap" hidden>
+      <div class="wizard-actions">
+        <b id="titleReviewCount">Review changes</b>
+        <button type="button" id="selectAllTitles">Select all</button>
+        <button type="button" id="selectNoTitles">Select none</button>
+        <button type="button" id="applyTitlesBtn">Apply selected titles</button>
+      </div>
+      <div class="muted" style="margin:5px 0;">Only chat rows found in the selected bag can be updated. The original title is checked again before writing to prevent overwriting a title changed after preview.</div>
+      <div id="titleReview"></div>
+    </div>
+  </section>
   <script src="sync.js"></script>
 </body>
 </html>
