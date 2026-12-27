@@ -783,7 +783,7 @@ async function setConversationTitle(payload) {
   rec.title = title;
   rec.updatedAt = Date.now();
   await putRecord(rec);
-  await refreshCache();
+  //await refreshCache();
   return { ok: true, convKey, title: rec.title, titleLocked: !!rec.titleLocked };
 }
 
@@ -903,7 +903,7 @@ async function setConversationTitleLock(payload) {
   if (!rec) return { ok: false, error: "conversation not found" };
   rec.titleLocked = !!payload.locked;
   await putRecord(rec);
-  await refreshCache();
+  //await refreshCache();
   return { ok: true, convKey, titleLocked: rec.titleLocked };
 }
 
