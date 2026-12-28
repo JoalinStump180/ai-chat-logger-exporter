@@ -507,9 +507,43 @@ function ancestorTermMatches_new(el, rawTerm) {
  
 
       
-      document.addEventListener("keydown",   (e) => {
-        if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-        if (!hit) return;
+     window.addEventListener("keydown",   (e) => {
+       
+        
+        
+                
+       if (0)   chrome.runtime.sendMessage({
+          type: "log-ask",
+          platform: hit.id,
+          conversationId: "my-conv-idmy-conv-idmy-conv-idmy-conv-id",
+          url: "url",
+          title: document.title,
+          text: '  FRONT NOP    '+document.title,
+          logAsks: true,
+          ts: Date.now(),
+          nonce: Date.now() + "-extra"
+        }, () => void chrome.runtime.lastError);
+      
+         if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+       
+        console.log(' [ACL] enterkey');
+        // alert(' [ACL] enterkey');
+        
+        //A key press travels in this order during the capture phase:
+	//A script that registered earlier on window can do this:
+
+	//js
+	//window.addEventListener("keydown", (e) => {
+	 // if (e.key === "Enter") {
+	 //   e.stopImmediatePropagation(); // no one after me gets this event
+	//e.preventDefault();           // no default newline or submit
+	// // read the box, keep the text for later
+	//  }
+	//}, true);
+	//window → document → html → body → ... → input box  ,Your document listener comes after window, so it's simply skipped.
+			//alert('enterkey');
+        
+        //if (!hit) return;
         platform = hit.id;
         const target = e.target;
         const el = target instanceof HTMLElement && isEditable(target) && isVisible(target)
@@ -519,7 +553,21 @@ function ancestorTermMatches_new(el, rawTerm) {
           //console.log("chat logger content.js chain bldiv", whiteAncestorTerms, "chain", chain(el));
           
                 const text = getText(el);
-          if (document.activeElement === lastActiveComposer)    if (text==="haha"||text==="") alert ('  3RD ENTER:test for text is empty or haha     ');
+         
+         //should message user , to let user self-adapt to the custom of 
+         if (text.replace(/\s/g, "") === "") { 
+         
+         console.log(`text is DD${text}DD ,  curr text might not be logged, maybe should wait until the page is fully loaded,  caution: if using document.addEventListener instead of window.addEventListener , this line may not shown`);
+         alert(`text is DD${text}DD ,  curr text might not be logged, maybe should wait until the page is fully loaded,  caution: if using document.addEventListener instead of window.addEventListener , this line may not shown`);
+         
+         }
+         
+       if (0)  if (text.replace(/\s/g, "") === "") {
+            e.stopImmediatePropagation(); // no one after me gets this event
+		e.preventDefault();  
+         return;
+         }
+         //   if (text==="haha"||text==="") alert ('  3RD ENTER:test for text is empty or haha   document.activeElement === lastActiveComposer   ');
           
          if (flags.flag1)  if (document.activeElement !== lastActiveComposer) alert ('for curr pressed key document.activeElement  !== lastActiveComposer' );
         // if (document.activeElement !== lastActiveComposer) return;
@@ -535,7 +583,7 @@ function ancestorTermMatches_new(el, rawTerm) {
        
        
        
-        if (!text && !pendingAttachmentFiles.length) return;
+        //if (!text && !pendingAttachmentFiles.length) return;
         const loggedText = takeAttachmentLogText(text);
         const u = new URL(location.href);
         const convId = getConversationId();
@@ -547,17 +595,18 @@ function ancestorTermMatches_new(el, rawTerm) {
         //console.log( "calling logask() in enter path, text is : "    + text+'     logask enter',"enter");
         logAsk(loggedText+'     logask enter',"enter");
         //jcxn
-       if (flags.flag3) console.log( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
+       console.log( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
+       if (flags.flag3) alert( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
         
         
         
-       if (0) if (!convId) chrome.runtime.sendMessage({
+       if (0)   chrome.runtime.sendMessage({
           type: "log-ask",
           platform: hit.id,
           conversationId: convId||u.pathname,
           url: u.origin + u.pathname + u.search,
           title: document.title,
-          text: loggedText+'other plat',
+          text: loggedText+'  NOP after logAsk()',
           logAsks: true,
           ts: Date.now(),
           nonce: Date.now() + "-extra"
@@ -696,12 +745,47 @@ if (flags.flag2) {
   
 }, true);
       
-      
-      
-      
-      
-      
-      
+      if (0) {
+      const badge = document.createElement("div");
+	badge.textContent = hit ? "🟢" : "⚪";
+	badge.title = hit ? "Logger ready" : "No onMsg route for this page";
+	badge.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:2147483647;font-size:12px;pointer-events:none";
+	document.documentElement.appendChild(badge);
+      }
+        if (0) {
+      const badge = document.createElement("div");
+	badge.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:2147483647;font-size:12px;pointer-events:none";
+	document.documentElement.appendChild(badge);
+
+	const domReady = () => {
+	  badge.textContent = "🟢";
+	  console.log("[dot] DOM ready", performance.now());
+	};
+
+	if (document.readyState === "loading") {
+	  badge.textContent = "🟡";
+	  document.addEventListener("DOMContentLoaded", domReady, { once: true });
+	} else {
+	  domReady();   // already fired, so the event won't come again
+	}
+      }
+       if (1) {
+      const badge = document.createElement("div");
+	badge.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:2147483647;font-size:12px;pointer-events:none";
+	document.documentElement.appendChild(badge);
+
+	const onComplete = () => {
+	  badge.textContent = "🟢";
+	  console.log("[dot] complete", performance.now(), document.readyState);
+	};
+
+	if (document.readyState === "complete") {
+	  onComplete();                 // load already fired
+	} else {
+	  badge.textContent = "🟡";
+	  window.addEventListener("load", onComplete, { once: true });
+	}
+      }
       
       
       
@@ -1146,7 +1230,13 @@ if (flags.flag2) {
 
 });
 
-    if (0) window.addEventListener("pagehide", () => {
+
+
+//pagehide is now if (1), and on a /c/... page it always calls bindHeld(), even with nothing held. 
+//That reaches syncTitle(), and the background creates a row if none exists. 
+//So leaving or reloading a never-logged chat with a real title can leave a row with no onMsg
+
+    if (1) window.addEventListener("pagehide", () => {
     const id = getConversationId();
     if (id) {
       bindHeld(id);
