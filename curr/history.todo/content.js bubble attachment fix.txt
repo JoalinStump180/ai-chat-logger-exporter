@@ -1,0 +1,10 @@
+because , if text in the clipboard exceed a range ,  a .TXT chat attackment/artifact bubble will be gen'd , instead of copying to the input composer, 
+
+i wonder is this approach viable: bind ctrl+c,  and if after ctrl +c , say ,for a short period , compare the clipboard 's data with the 
+lastactivecomposer 's text data , and if lastactive composer 's text does not contains the part of clipboard data , ---that means a .TXT chat attackment/artifact bubble  is gen'd above the curr chat 's input composer , ---so in this case copy the clipboard data to a buffer ,when user still on that press enter , 
+
+but i feel, to use this approach, the lastactivecomposer 's text might be not the same format as ur read off from clipboard , 
+must canonical them first ,  ----i think compare the first 30 nonspace tokens of the clipboard ,test if this token sequence can be found on the curr lasactivecomposer ?
+
+
+or if u have more good idea  ?

@@ -184,7 +184,10 @@ async function restoreUiState() {
         if (entry.value) expandedMessageNids.add(nid);
         else expandedMessageNids.delete(nid);
       }
-      if (entry.key === "rawSearch" && $("rawSearch")) $("rawSearch").checked = entry.value === true;
+	if (entry.key === "rawSearch" && $("rawSearch")) {
+	  $("rawSearch").checked = entry.value === true;
+	  if (entry.value === true) ["searchAnd", "searchOr"].forEach((id) => { if ($(id)) $(id).checked = false; });
+	}
     }
   } catch (error) {
     // The Explorer remains usable in memory-only mode if IndexedDB is blocked.
@@ -5035,19 +5038,22 @@ function scheduleSearchFromControls() {
   searchTimer = setTimeout(function () { seek($("q").value); }, 120);
 }
 function bindSearchRelation() {
-  const andBox = $("searchAnd");
-  const orBox = $("searchOr");
-  if (!andBox || !orBox) return;
-  andBox.addEventListener("change", function () {
-    if (andBox.checked) orBox.checked = false;
-    seek($("q").value);
-  });
-  orBox.addEventListener("change", function () {
-    if (orBox.checked) andBox.checked = false;
-    seek($("q").value);
+  const ids = ["rawSearch", "searchAnd", "searchOr"];
+  const boxes = ids.map((id) => $(id)).filter(Boolean);
+  boxes.forEach(function (box) {
+    box.addEventListener("change", function () {
+      if (box.checked) boxes.forEach((other) => { if (other !== box) other.checked = false; });
+      if ($("rawSearch")) saveUiState("rawSearch", $("rawSearch").checked);
+      //seek($("q").value);
+    });
   });
 }
 bindSearchRelation();
+
+
+
+
+
 $("rawSearch").addEventListener("change", function () {
   saveUiState("rawSearch", $("rawSearch").checked);
   seek($("q").value);

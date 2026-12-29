@@ -1,0 +1,18 @@
+
+span
+isEditable=false  isVisible=true
+.value = 
+text = Download
+chain = └─ body
+  └─ div#v-211-popover.kimi-popover-positioner[data-v-058018cf=""][data-placement="bottom-end"]
+    └─ div.kimi-popover[data-v-058018cf=""]
+      └─ div.share-export-content[data-v-796f0142=""]
+        └─ div[data-testid="folio-download-panel"].folio-download-panel[data-v-ab21abeb=""]
+          └─ button[data-testid="folio-download-submit"].km-button.kimi-focus-ring.km-button-primary.km-button-medium.km-button-block.folio-download-panel__submit[data-v-3271c83e=""][data-v-ab21abeb=""]
+            └─ span.km-button-content[data-v-3271c83e=""]
+aria-label = 
+testid = attr="data-testid" value="folio-download-submit" | text: "Download" | qs: button.km-button.kimi-focus-ring.km-button-primary.km-button-medium.km-button-block.folio-download-panel__submit[data-testid="folio-download-submit"]
+type = button
+closest("form") = false
+closest("button") = true
+isContentEditable = false

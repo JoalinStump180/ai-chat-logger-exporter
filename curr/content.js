@@ -716,7 +716,7 @@ if (flags.flag2) {
   //console.log("[DEBUG] calling logAsk; text =", text);
   //logAsk(text, "send");
                   //const text = getText(el);
-            if (text==="haha"||text==="") alert ('  3RD send button CLICK: test for text is empty or haha     ');
+                  if (text.replace(/\s/g, "") === ""||text.replace(/\s/g, "") === "haha") alert ('   SEND BTN CLICK PATH: test for text is empty or haha     ');
          if (!text && !pendingAttachmentFiles.length) return;
          const loggedText = takeAttachmentLogText(text);
          
@@ -725,7 +725,7 @@ if (flags.flag2) {
         u.hash = "";
         
           logAsk(loggedText+'     op click path',"extra");
-            if (flags.flag3)   console.log ( "content.js:  op click path "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
+             console.log ( "[ACL] content.js:  op click path "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:DD"+text+"DD");
         if (0) chrome.runtime.sendMessage({
           type: "log-ask",
           platform: hit.id,
@@ -745,52 +745,14 @@ if (flags.flag2) {
   
 }, true);
       
-      if (0) {
+      if (1) {
       const badge = document.createElement("div");
 	badge.textContent = hit ? "🟢" : "⚪";
 	badge.title = hit ? "Logger ready" : "No onMsg route for this page";
 	badge.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:2147483647;font-size:12px;pointer-events:none";
 	document.documentElement.appendChild(badge);
       }
-        if (0) {
-      const badge = document.createElement("div");
-	badge.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:2147483647;font-size:12px;pointer-events:none";
-	document.documentElement.appendChild(badge);
-
-	const domReady = () => {
-	  badge.textContent = "🟢";
-	  console.log("[dot] DOM ready", performance.now());
-	};
-
-	if (document.readyState === "loading") {
-	  badge.textContent = "🟡";
-	  document.addEventListener("DOMContentLoaded", domReady, { once: true });
-	} else {
-	  domReady();   // already fired, so the event won't come again
-	}
-      }
-       if (1) {
-      const badge = document.createElement("div");
-	badge.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:2147483647;font-size:12px;pointer-events:none";
-	document.documentElement.appendChild(badge);
-
-	const onComplete = () => {
-	  badge.textContent = "🟢";
-	  console.log("[dot] complete", performance.now(), document.readyState);
-	};
-
-	if (document.readyState === "complete") {
-	  onComplete();                 // load already fired
-	} else {
-	  badge.textContent = "🟡";
-	  window.addEventListener("load", onComplete, { once: true });
-	}
-      }
-      
-      
-      
-      
-      
+  
       
       
       
