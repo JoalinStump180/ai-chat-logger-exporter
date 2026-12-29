@@ -5147,44 +5147,49 @@ if (filter === "actions") {
   
   //seek("");
   
-  // Bag click only: hide other chat bars + details, reveal own. No seek, no rebuild.
-
+  // Bag click: no rebuild, but `matched` MUST follow the new bag, because
+  // scroll-down (renderSlice) appends chat bars from `matched`.
   const titleBody = $("titleView");
   if (!titleBody) return;
+  const q = $("q").value;
+  const parsed = parseSearch(q);
   const source = filter === "recycle" ? recycleChats : rows;
-  const byKey = new Map(source.map(function (r) { return [String(r.convKey), r]; }));
+  matched = source.filter(function (r) { return !isChatHiddenByAnyBag(r) && matchRow(r, q); });
+  const allowed = new Set(matched.map(function (r) { return String(r.convKey); }));
+  const present = renderedRowKeys(titleBody);
+
+  // With a search active, bars revealed later open their hits, as after a search.
+  if (parsed.tokens.length) {
+    matched.forEach(function (r) {
+      if (!present.has(String(r.convKey))) openChats.add(r.convKey);
+    });
+  }
+
+  // Show this bag's bars already on screen; hide all others.
   titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
     const ck = String(row.dataset.ck || "");
-    const r = byKey.get(ck);
-    const inBag = r ? (chatMatchesBag(r) && chatInTime(r) && !isChatHiddenByAnyBag(r)) : false;
-    row.hidden = !inBag;
-          const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-      if (detail) detail.hidden = !inBag || !openChats.has(ck);
-    
+    row.hidden = !allowed.has(ck);
+    const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
+    if (detail) detail.hidden = row.hidden || !openChats.has(ck);
   });
-  
-  //matched = source.filter(function (r) { return !isChatHiddenByAnyBag(r) && matchRow(r, $("q").value); });
-  //const present = renderedRowKeys(titleBody);
-  //shown = matched.filter(function (r) { return present.has(String(r.convKey)); }).length;
-  //renderSlice(false);   // fill in this bag's first rows
-  
+  shown = matched.filter(function (r) { return present.has(String(r.convKey)); }).length;
 
-  
-  
-  
-  // Keep lower pane in sync when a search is active
-  const parsed = parseSearch($("q").value);
-  if (parsed.tokens.length) {
-    const allowed = new Set();
-    titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
-      if (!row.hidden) allowed.add(String(row.dataset.ck || ""));
-    });
-    hitList = hitList.filter(function (h) { return allowed.has(String(h.convKey)); });
-    searchHitNids.clear();
-    hitList.forEach(function (h) {
-      if (/^(?:onMsg|ask|ans|sei|seo)-/.test(String(h.nid || ""))) searchHitNids.add(String(h.nid));
-    });
-    paintHits(parsed.tokens);
+  // Rebuild the hits for this bag (filtering the old list could only shrink it).
+  hitList = [];
+  if (parsed.tokens.length) matched.forEach(function (r) { collectHits(r, parsed.tokens); });
+  searchHitNids.clear();
+  hitList.forEach(function (h) {
+    if (/^(?:onMsg|ask|ans|sei|seo)-/.test(String(h.nid || ""))) searchHitNids.add(String(h.nid));
+  });
+  hitCursor = hitList.length ? 0 : -1;
+  paintHits(parsed.tokens);
+
+  if (middleMode !== "item") {
+    $("empty").hidden = matched.length > 0;
+    $("status").textContent = shown + " of " + matched.length + " shown";
+    // A list too short to scroll never fires "scroll", so top it up now.
+    const wrap = document.querySelector(".listwrap");
+    if (shown < matched.length && wrap.scrollHeight <= wrap.clientHeight + 40) renderSlice(false);
   }
   updateExistingTimeNavSlider();
   if (filter === "favorites") showFavPane(); else hideFavPane();
@@ -6146,13 +6151,19 @@ $("sideDelete").addEventListener("click", function () {
   paintSideRoutes();
 });
 
-document.querySelector(".listwrap").addEventListener("scroll", function (e) {
+
+if (0)  document.querySelector(".listwrap").addEventListener("scroll", function (e) {
+fillHolesInChatBars(20);
+});
+
+
+if (1) document.querySelector(".listwrap").addEventListener("scroll", function (e) {
     if (!isLastActionPhysical) return;
     if (isScrollFetching) return;
     if (isScrollFetching2) return;
     if (isScrollFetching3) return;
     if (isScrollFetching4) return;
-    console.log ("explorer3.js ;  .listwrap scroll listener is entered, phy/1/2/3/4 is ",isLastActionPhysical, isScrollFetching,isScrollFetching2,isScrollFetching3,isScrollFetching4 );
+    //console.log ("explorer3.js ;  .listwrap scroll listener is entered, phy/1/2/3/4 is ",isLastActionPhysical, isScrollFetching,isScrollFetching2,isScrollFetching3,isScrollFetching4 );
   const el = e.target;
   
   if (middleMode === "item") {
@@ -6168,8 +6179,8 @@ document.querySelector(".listwrap").addEventListener("scroll", function (e) {
         // --- BREAK THE LOOP: Nudge scroll position up to ~85% ---
         // This drops the percentage below 95%, so it won't auto-trigger again 
         // until the user actively scrolls down further.
-        setTimeout(() => {
-          el.scrollTop -=200;
+         setTimeout(() => {
+         // el.scrollTop -=200;
           if (scrollFetchGuardDepth === 0) isScrollFetching = false;
         }, 0);
       }
@@ -6180,8 +6191,8 @@ document.querySelector(".listwrap").addEventListener("scroll", function (e) {
         isScrollFetching = true;
         enforceSlidingWindow("up");
         
-        setTimeout(() => {
-          el.scrollTop += 150; // Nudge down slightly so it doesn't spam top triggers
+       setTimeout(() => {
+        //  el.scrollTop += 150; // Nudge down slightly so it doesn't spam top triggers
           if (scrollFetchGuardDepth === 0) isScrollFetching = false;
         }, 50);
       }

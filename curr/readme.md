@@ -2,6 +2,9 @@
 
 <image-card alt="Description of the image" src="curr/images/AI_Chat_Explorer-srcshot1.png" ></image-card>
 
+QUICK NOTE:   ctrl+8 , or a manual search  , will load the remaining chat info bars , in the from-to calendar range. 
+ 
+
 ## 1. What this extension does
 
 AI Chat Logger records AI conversation sessions and messages in its own extension storage. It currently supports:
