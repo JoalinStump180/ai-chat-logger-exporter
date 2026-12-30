@@ -302,7 +302,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 document.addEventListener("focus", (e) => {
   const el = e.target;
   if (isEditable(el) && isVisible(el)) {
-  console.log( 'in focus , (isEditable(el) && isVisible(el)) give true '  );
+  if (flags.flag1) console.log( '[ACL] in focus , (isEditable(el) && isVisible(el)) give true '  );
     lastActiveComposer = el;
      //lastComposerText = getText(el);  
   }
@@ -311,7 +311,7 @@ document.addEventListener("focus", (e) => {
 document.addEventListener("input", (e) => {
   const el = e.target;
   if (isEditable(el) && isVisible(el)) {
-  //console.log( 'in input , (isEditable(el) && isVisible(el)) give true '  );
+  //if (flags.flag1) console.log( '[ACL] in input , (isEditable(el) && isVisible(el)) give true '  );
     lastActiveComposer = el;
     //lastComposerText = getText(el);   // also update text
   }
@@ -320,7 +320,7 @@ document.addEventListener("input", (e) => {
 document.addEventListener("focusin", (e) => {
   const el = e.target;
   if (isEditable(el) && isVisible(el)) {
-  //console.log( 'in focusin , (isEditable(el) && isVisible(el)) give true '  );
+  //if (flags.flag1) console.log( '[ACL] in focusin , (isEditable(el) && isVisible(el)) give true '  );
     lastActiveComposer = el;
      //lastComposerText = getText(el);  
   }
@@ -500,7 +500,7 @@ function ancestorTermMatches_new(el, rawTerm) {
           return !!cls && sendBtnIdentityDivKwGroups.some((kws) => kws.every((kw) => cls.includes(kw)));
         });
       }
-    if (flags.flag1) alert("this only appears for 3rd site: hit's val is " + (hit.text || ""));
+    //alert("this only appears for 3rd site: hit's val is " + (hit.text || ""));
  
  
  
@@ -526,7 +526,7 @@ function ancestorTermMatches_new(el, rawTerm) {
       
          if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
        
-        console.log(' [ACL] enterkey');
+        if (flags.flag1) console.log(' [ACL] enterkey');
         // alert(' [ACL] enterkey');
         
         //A key press travels in this order during the capture phase:
@@ -550,15 +550,15 @@ function ancestorTermMatches_new(el, rawTerm) {
           ? target
           : findComposer();
           
-          //console.log("chat logger content.js chain bldiv", whiteAncestorTerms, "chain", chain(el));
+          //if (flags.flag1) console.log("[ACL] chat logger content.js chain bldiv", whiteAncestorTerms, "chain", chain(el));
           
                 const text = getText(el);
          
          //should message user , to let user self-adapt to the custom of 
          if (text.replace(/\s/g, "") === "") { 
          
-         console.log(`text is DD${text}DD ,  curr text might not be logged, maybe should wait until the page is fully loaded,  caution: if using document.addEventListener instead of window.addEventListener , this line may not shown`);
-         alert(`text is DD${text}DD ,  curr text might not be logged, maybe should wait until the page is fully loaded,  caution: if using document.addEventListener instead of window.addEventListener , this line may not shown`);
+         if (flags.flag1) console.log(`[ACL] text is DD${text}DD ,  curr text might not be logged, maybe should wait until the page is fully loaded,  caution: if using document.addEventListener instead of window.addEventListener , this line may not shown`);
+         alert(`[ACL] text is DD${text}DD ,  curr text might not be logged, maybe should wait until the page is fully loaded,  caution: if using document.addEventListener instead of window.addEventListener , this line may not shown`);
          
          }
          
@@ -567,16 +567,16 @@ function ancestorTermMatches_new(el, rawTerm) {
 		e.preventDefault();  
          return;
          }
-         //   if (text==="haha"||text==="") alert ('  3RD ENTER:test for text is empty or haha   document.activeElement === lastActiveComposer   ');
+         //alert ('[ACL]  3RD ENTER:test for text is empty or haha   document.activeElement === lastActiveComposer   ');
           
-         if (flags.flag1)  if (document.activeElement !== lastActiveComposer) alert ('for curr pressed key document.activeElement  !== lastActiveComposer' );
+         //if (document.activeElement !== lastActiveComposer) alert ('for curr pressed key document.activeElement  !== lastActiveComposer' );
         // if (document.activeElement !== lastActiveComposer) return;
-        if (flags.flag1)  alert('enterkey path for 3rd site is ' + (text || ""));
+        //if (flags.flag1) console.log('[ACL] enterkey path for 3rd site is ' + (text || ""));
         
         
-       if (flags.flag2)   if (!el ) alert ('el fail , text:  '+getText(el) );
+          if (!el ) if (flags.flag1) console.log ('[ACL] el fail , text:  '+getText(el) );
         if (!el ) return;
-       if (flags.flag2)   if ( !passesAncestorFilters(el)) alert ('passesAncestorFilters fail (comment out this or do not check flag2 checkbox, to skip this )   , text:  '+getText(el) );
+         if ( !passesAncestorFilters(el)) if (flags.flag1) console.log ('[ACL] passesAncestorFilters fail (comment out this or do not check flag2 checkbox, to skip this )   , text:  '+getText(el) );
         if (!passesAncestorFilters(el)) return;
 
   
@@ -587,16 +587,16 @@ function ancestorTermMatches_new(el, rawTerm) {
         const loggedText = takeAttachmentLogText(text);
         const u = new URL(location.href);
         const convId = getConversationId();
-        //alert ( "content.js:   "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
-        //console.log ( "content.js:  enterpath "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
+        //alert ( "[ACL] content.js:   "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
+        //if (flags.flag1) console.log ( "[ACL] content.js:  enterpath "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:    "+text);
      
         u.hash = "";
         
-        //console.log( "calling logask() in enter path, text is : "    + text+'     logask enter',"enter");
+        //if (flags.flag1) console.log( "[ACL] calling logask() in enter path, text is : "    + text+'     logask enter',"enter");
         logAsk(loggedText+'     logask enter',"enter");
         //jcxn
-       console.log( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
-       if (flags.flag3) alert( `ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
+       if (flags.flag1) console.log( `[ACL] ORG enter path will be:   \nplatform ${hit.id}  conversationId: ${convId||u.pathname},  \nurl: ${u.origin + u.pathname + u.search},  \ntext: DD${text}DD`        );
+       
         
         
         
@@ -619,7 +619,7 @@ function ancestorTermMatches_new(el, rawTerm) {
       //add click listener for 3rd party site of  mouse click there .
     //document.addEventListener("mousedown",   async (e) => {   ---if i use "mouse-down"  herer it will intercept the click event , 
     document.addEventListener("click",   async (e) => {
-  //console.log("[DEBUG] document click handler fired");
+  //if (flags.flag1) console.log("[ACL] [DEBUG] document click handler fired");
   //var isSend = getSendButton();
   
   
@@ -649,18 +649,18 @@ function ancestorTermMatches_new(el, rawTerm) {
 
 
 
+if (flags.flag1) {
+    testid.includes("send") &&console.log(' [ACL]   testid.includes("send")    ');
+    aria.includes("send") && console.log('  [ACL]   aria.includes("send")  ');
+    aria.includes("submit")&& console.log(' [ACL]  aria.includes("submit")    ');
+    testid.includes("submit") &&  console.log('   [ACL]    testid.includes("submit")    ');
+    testid.includes("chat-submit") &&  console.log('  [ACL] testid.includes("chat-submit")   ');
+    testid.includes("groksend") &&  console.log('  [ACL]    testid.includes("groksend")   ');
+    text === "submit"&& console.log('[ACL]    text === "submit"  ');
+    text === "send" && console.log(' [ACL]   text === "send"   ');
+    (btn.type === "submit" && !!btn.closest("form"))&& console.log(' [ACL]   (btn.type === "submit" && !!btn.closest("form"))   ' );
 
-    testid.includes("send") &&console.log('   testid.includes("send")    ');
-    aria.includes("send") &&console.log('    aria.includes("send")  ');
-    aria.includes("submit")&&console.log('  aria.includes("submit")    ');
-    testid.includes("submit") &&console.log('      testid.includes("submit")    ');
-    testid.includes("chat-submit") &&console.log('  testid.includes("chat-submit")   ');
-    testid.includes("groksend") &&console.log('     testid.includes("groksend")   ');
-    text === "submit"&&console.log('   text === "submit"  ');
-    text === "send" &&console.log('   text === "send"   ');
-    (btn.type === "submit" && !!btn.closest("form"))&&console.log('   (btn.type === "submit" && !!btn.closest("form"))   ' );
-
-
+}
 
 
   const matched =
@@ -673,7 +673,7 @@ function ancestorTermMatches_new(el, rawTerm) {
     
 
   if (matched) {
-    console.log("[2] MATCHED BUTTON", { btn, testid, aria, text });
+    if (flags.flag1) console.log("[ACL] [2] MATCHED BUTTON", { btn, testid, aria, text });
   }
 
   return matched;
@@ -687,9 +687,9 @@ function ancestorTermMatches_new(el, rawTerm) {
     //const bag = await chrome.storage.local.get(["flag1", "flag2", "flag3"]);
  
 
-  if (!isSend)   if (flags.flag1) alert ("[DEBUG] Not a Send-button click in 3rd site");
+  if (!isSend)   if (flags.flag1) console.log("[ACL] [DEBUG] Not a Send-button click in 3rd site");
   if (!isSend)   return;
-  if (flags.flag1 && sendTrigger === "divkw") alert("[DEBUG] 3rd site: send triggered via sendbtnidentitydiv_kw_and rule");
+  if (  sendTrigger === "divkw") if (flags.flag1) console.log("[ACL] [DEBUG] 3rd site: send triggered via sendbtnidentitydiv_kw_and rule");
   
 
   const liveComposer = findComposer();
@@ -703,7 +703,7 @@ function ancestorTermMatches_new(el, rawTerm) {
 
 
 if (flags.flag2) {
-  alert(
+  if (flags.flag1) console.log('[ACL] flag2 on:'+
     "\nliveText is:" + ('prefix'+liveText+'postfix') +
     "\nmousedownText is: " + (mousedownText || "").split("\n")[0] +
     "\nlastComposerText is: " + (lastComposerText || "").split("\n")[0]+
@@ -713,10 +713,10 @@ if (flags.flag2) {
   );
 }
  
-  //console.log("[DEBUG] calling logAsk; text =", text);
+  //if (flags.flag1) console.log("[ACL] [DEBUG] calling logAsk; text =", text);
   //logAsk(text, "send");
                   //const text = getText(el);
-                  if (text.replace(/\s/g, "") === ""||text.replace(/\s/g, "") === "haha") alert ('   SEND BTN CLICK PATH: test for text is empty or haha     ');
+                  if (text.replace(/\s/g, "") === ""||text.replace(/\s/g, "") === "haha") if (flags.flag1) console.log (' [ACL]  SEND BTN CLICK PATH: test for text is empty or haha     ');
          if (!text && !pendingAttachmentFiles.length) return;
          const loggedText = takeAttachmentLogText(text);
          
@@ -725,7 +725,7 @@ if (flags.flag2) {
         u.hash = "";
         
           logAsk(loggedText+'     op click path',"extra");
-             console.log ( "[ACL] content.js:  op click path "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:DD"+text+"DD");
+             if (flags.flag1) console.log ( "[ACL] content.js:  op click path "+ "platform:"+hit.id+"convId:   "+convId+"url:   "+u.origin + u.pathname + u.search+"    text:DD"+text+"DD");
         if (0) chrome.runtime.sendMessage({
           type: "log-ask",
           platform: hit.id,
@@ -1178,14 +1178,14 @@ if (flags.flag2) {
   else if (e.data.id) knownId = e.data.id;
 
   if (e.data.title) syncTitle(id, e.data.title);
-     if (0) console.log(
-    " [acl38A    ]:    from addEventListener message (),   and e.data.title,  e.data.source is : ",
+     if (0) if (flags.flag1) console.log(
+    "[ACL] A:    from addEventListener message (),   and e.data.title,  e.data.source is : ",
     
     e.data.title
   );
   
-    console.log(
-    " [acl38B    ]:    from addEventListener message (), id and e.data.title,  e.data.source is : ",
+    if (flags.flag1) console.log(
+    " [ACL] B:    from addEventListener message (), id and e.data.title,  e.data.source is : ",
     id,
     e.data.title, e.data.source
   );
@@ -1213,7 +1213,7 @@ if (flags.flag2) {
     else if (id && id !== knownId) {
       knownId = id;
       //syncTitle(id, document.title);
-      // console.log ("syncTitle(id, document.title); called from setInterval(), id and document.title is : " , id, document.title);
+      // if (flags.flag1) console.log ("[ACL] syncTitle(id, document.title); called from setInterval(), id and document.title is : " , id, document.title);
       
       
       // Only still-held asks (under 20s) may move. Timed-out pending stay pending.
@@ -1844,7 +1844,7 @@ function getConversationId_lastpart() {
     for (const ask of batch) postLog(id, ask.text, ask.ts, ask.account, ask.source);
     rebindPending(id, batch.map((ask) => ask.text));
     syncTitle(id, title || document.title);
-    console.log ("syncTitle(id, title || document.title) called from bindHeld (), id and title is : " , id , title);
+    if (flags.flag1) console.log ("[ACL] syncTitle(id, title || document.title) called from bindHeld (), id and title is : " , id , title);
     loadedConv = "";
   }
 
@@ -1852,7 +1852,7 @@ function getConversationId_lastpart() {
   // logAsk (called only from Enter and Send)
   // --------------------------------------------------
   function logAsk(text, source) {
-    //console.log ("in logAsk() entrance"  )
+    //if (flags.flag1) console.log ("[ACL] in logAsk() entrance"  )
     text = normalizeAsk(text);
     if (!text) return;
     const now = Date.now();
@@ -1868,7 +1868,7 @@ function getConversationId_lastpart() {
       postLog(id, text, now, account, source);
       return;
     }
-    //if (flags.flag3) console.log ("in logAsk() line before heldAsks.push  , " ,text,  now, account,  now,  source || "unknown")
+    //if (flags.flag3) if (flags.flag1) console.log ("[ACL] in logAsk() line before heldAsks.push  , " ,text,  now, account,  now,  source || "unknown")
     heldAsks.push({ text, ts: now, account, at: now, source: source || "unknown" });
   }
 
