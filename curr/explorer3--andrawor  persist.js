@@ -184,10 +184,13 @@ async function restoreUiState() {
         if (entry.value) expandedMessageNids.add(nid);
         else expandedMessageNids.delete(nid);
       }
-	if (entry.key === "rawSearch" && $("rawSearch")) {
-	  $("rawSearch").checked = entry.value === true;
-	  if (entry.value === true) ["searchAnd", "searchOr"].forEach((id) => { if ($(id)) $(id).checked = false; });
-	}
+      if (["rawSearch", "searchAnd", "searchOr"].includes(entry.key) && $(entry.key)) {
+        $(entry.key).checked = entry.value === true;
+      }
+    }
+    // An older save holds only RAW: keep And/Or off when RAW is on.
+    if ($("rawSearch") && $("rawSearch").checked) {
+      ["searchAnd", "searchOr"].forEach((id) => { if ($(id)) $(id).checked = false; });
     }
   } catch (error) {
     // The Explorer remains usable in memory-only mode if IndexedDB is blocked.
@@ -5043,7 +5046,7 @@ function bindSearchRelation() {
   boxes.forEach(function (box) {
     box.addEventListener("change", function () {
       if (box.checked) boxes.forEach((other) => { if (other !== box) other.checked = false; });
-      if ($("rawSearch")) saveUiState("rawSearch", $("rawSearch").checked);
+      boxes.forEach((b) => saveUiState(b.id, b.checked));
       //seek($("q").value);
     });
   });
@@ -5105,9 +5108,18 @@ if (0) document.querySelector(".side").addEventListener("click", function (e) {
    applyBagFilter( );
    })
 if (1) document.querySelector(".side").addEventListener("click", function (e) {
-  if (e.target.closest(".bag-hide-toggle")) {
+  if (e.target.closest(".bag-hide-toggle, .bag-scroll-toggle")) {
     e.stopPropagation();
   }
+});
+document.querySelector(".side").addEventListener("change", function (e) {
+  const toggle = e.target.closest(".bag-scroll-toggle");
+  const bagEl = toggle && toggle.closest("[data-filter]");
+  if (!bagEl) return;
+  const bagId = String(bagEl.dataset.filter || "");
+  if (toggle.checked) scrollOffBagIds.add(bagId);
+  else scrollOffBagIds.delete(bagId);
+  chrome.storage.local.set({ scrollOffBagIds: Array.from(scrollOffBagIds) });
 });
 if (1) document.querySelector(".side").addEventListener("change", function (e) {
   const toggle = e.target.closest(".bag-hide-toggle");
@@ -5126,7 +5138,7 @@ if (1) document.querySelector(".side").addEventListener("click", function (e) {
   //e.preventDefault();
    //isScrollFetching2 = true;
    isLastActionPhysical = false;
-  if (e.target.closest(".bag-hide-toggle")) return;
+  if (e.target.closest(".bag-hide-toggle, .bag-scroll-toggle")) return;
   const el = e.target.closest("[data-filter]");
   if (!el) return;
   document.querySelectorAll(".side [data-filter]").forEach(function (x) { x.classList.remove("on"); });
@@ -5147,49 +5159,44 @@ if (filter === "actions") {
   
   //seek("");
   
-  // Bag click: no rebuild, but `matched` MUST follow the new bag, because
-  // scroll-down (renderSlice) appends chat bars from `matched`.
+  // Bag click only: hide other chat bars + details, reveal own. No seek, no rebuild.
+
   const titleBody = $("titleView");
   if (!titleBody) return;
-  const q = $("q").value;
-  const parsed = parseSearch(q);
   const source = filter === "recycle" ? recycleChats : rows;
-  matched = source.filter(function (r) { return !isChatHiddenByAnyBag(r) && matchRow(r, q); });
-  const allowed = new Set(matched.map(function (r) { return String(r.convKey); }));
-  const present = renderedRowKeys(titleBody);
-
-  // With a search active, bars revealed later open their hits, as after a search.
-  if (parsed.tokens.length) {
-    matched.forEach(function (r) {
-      if (!present.has(String(r.convKey))) openChats.add(r.convKey);
-    });
-  }
-
-  // Show this bag's bars already on screen; hide all others.
+  const byKey = new Map(source.map(function (r) { return [String(r.convKey), r]; }));
   titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
     const ck = String(row.dataset.ck || "");
-    row.hidden = !allowed.has(ck);
-    const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-    if (detail) detail.hidden = row.hidden || !openChats.has(ck);
+    const r = byKey.get(ck);
+    const inBag = r ? (chatMatchesBag(r) && chatInTime(r) && !isChatHiddenByAnyBag(r)) : false;
+    row.hidden = !inBag;
+          const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
+      if (detail) detail.hidden = !inBag || !openChats.has(ck);
+    
   });
-  shown = matched.filter(function (r) { return present.has(String(r.convKey)); }).length;
+  
+  //matched = source.filter(function (r) { return !isChatHiddenByAnyBag(r) && matchRow(r, $("q").value); });
+  //const present = renderedRowKeys(titleBody);
+  //shown = matched.filter(function (r) { return present.has(String(r.convKey)); }).length;
+  //renderSlice(false);   // fill in this bag's first rows
+  
 
-  // Rebuild the hits for this bag (filtering the old list could only shrink it).
-  hitList = [];
-  if (parsed.tokens.length) matched.forEach(function (r) { collectHits(r, parsed.tokens); });
-  searchHitNids.clear();
-  hitList.forEach(function (h) {
-    if (/^(?:onMsg|ask|ans|sei|seo)-/.test(String(h.nid || ""))) searchHitNids.add(String(h.nid));
-  });
-  hitCursor = hitList.length ? 0 : -1;
-  paintHits(parsed.tokens);
-
-  if (middleMode !== "item") {
-    $("empty").hidden = matched.length > 0;
-    $("status").textContent = shown + " of " + matched.length + " shown";
-    // A list too short to scroll never fires "scroll", so top it up now.
-    const wrap = document.querySelector(".listwrap");
-    if (shown < matched.length && wrap.scrollHeight <= wrap.clientHeight + 40) renderSlice(false);
+  
+  
+  
+  // Keep lower pane in sync when a search is active
+  const parsed = parseSearch($("q").value);
+  if (parsed.tokens.length) {
+    const allowed = new Set();
+    titleBody.querySelectorAll("tr[data-id][data-ck]").forEach(function (row) {
+      if (!row.hidden) allowed.add(String(row.dataset.ck || ""));
+    });
+    hitList = hitList.filter(function (h) { return allowed.has(String(h.convKey)); });
+    searchHitNids.clear();
+    hitList.forEach(function (h) {
+      if (/^(?:onMsg|ask|ans|sei|seo)-/.test(String(h.nid || ""))) searchHitNids.add(String(h.nid));
+    });
+    paintHits(parsed.tokens);
   }
   updateExistingTimeNavSlider();
   if (filter === "favorites") showFavPane(); else hideFavPane();
@@ -5623,6 +5630,7 @@ bindTimeBox("to");
 // before the asynchronous sidebar settings read completes.
 let sideRoutes = [];
 let hiddenBagIds = new Set();
+let scrollOffBagIds = new Set();   // bags that switch off the .listwrap scroll listener while selected
 let hiddenSideItems = new Set();   // sidebar rows hidden from tab 1 (set in tab 4)
 let sideTarget = null;
 
@@ -5631,7 +5639,7 @@ function paintBagHideToggles() {
   if (!document.getElementById("bagHideToggleStyle")) {
     const style = document.createElement("style");
     style.id = "bagHideToggleStyle";
-    style.textContent = ".side-tab-panel [data-filter]{display:flex;align-items:center;gap:5px}.side-tab-panel .bag-hide-toggle{width:13px;height:13px;flex:0 0 13px;margin:0;cursor:pointer}.side-tab-panel .bag-name{min-width:0;flex:1}";
+    style.textContent = ".side-tab-panel [data-filter]{display:flex;align-items:center;gap:5px}.side-tab-panel .bag-hide-toggle,.side-tab-panel .bag-scroll-toggle{width:13px;height:13px;flex:0 0 13px;margin:0;cursor:pointer}.side-tab-panel .bag-name{min-width:0;flex:1}";
     document.head.appendChild(style);
   }
   document.querySelectorAll(".side [data-filter]").forEach(function (el) {
@@ -5652,6 +5660,17 @@ function paintBagHideToggles() {
       el.appendChild(name);
     }
     toggle.checked = hiddenBagIds.has(bagId);
+
+    let scrollToggle = el.querySelector(".bag-scroll-toggle");
+    if (!scrollToggle) {
+      scrollToggle = document.createElement("input");
+      scrollToggle.type = "checkbox";
+      scrollToggle.className = "bag-scroll-toggle";
+      scrollToggle.title = "Turn off scroll auto-loading while this bag is selected";
+      scrollToggle.setAttribute("aria-label", scrollToggle.title);
+      toggle.after(scrollToggle);
+    }
+    scrollToggle.checked = scrollOffBagIds.has(bagId);
   });
 }
 // Tab 4: one checkbox per sidebar item (built-in and custom). Ticked = the row is shown in tab 1.
@@ -5710,9 +5729,10 @@ function paintSideRoutes() {
   refreshBagNames();
   applySideItemVisibility();
 }
-chrome.storage.local.get(["sideRoutes", "hiddenBagIds", "hiddenSideItems"], function (bag) {
+chrome.storage.local.get(["sideRoutes", "hiddenBagIds", "hiddenSideItems", "scrollOffBagIds"], function (bag) {
   sideRoutes = Array.isArray(bag.sideRoutes) ? bag.sideRoutes : [];
   hiddenBagIds = new Set(Array.isArray(bag.hiddenBagIds) ? bag.hiddenBagIds.map(String) : []);
+  scrollOffBagIds = new Set(Array.isArray(bag.scrollOffBagIds) ? bag.scrollOffBagIds.map(String) : []);
   hiddenSideItems = new Set(Array.isArray(bag.hiddenSideItems) ? bag.hiddenSideItems.map(String) : []);
   currentBagNavIndexCache.clear();
   paintSideRoutes();
@@ -5782,6 +5802,8 @@ $("sideFileInput").addEventListener("change", async function (e) {
     const validCustomBagIds = new Set(clean.map(function (item) { return item.id; }));
     hiddenBagIds = new Set(Array.from(hiddenBagIds).filter(function (id) { return builtInBagIds.has(id) || validCustomBagIds.has(id); }));
     chrome.storage.local.set({ hiddenBagIds: Array.from(hiddenBagIds) });
+    scrollOffBagIds = new Set(Array.from(scrollOffBagIds).filter(function (id) { return builtInBagIds.has(id) || validCustomBagIds.has(id); }));
+    chrome.storage.local.set({ scrollOffBagIds: Array.from(scrollOffBagIds) });
     if (filter !== "all" && !["chatgpt", "gemini", "grok", "favorites", "recycle"].includes(filter) && !sideRoutes.some(function (item) { return item.id === filter; })) {
       filter = "all";
       document.querySelectorAll(".side [data-filter]").forEach(function (el) {
@@ -6147,23 +6169,20 @@ $("sideDelete").addEventListener("click", function () {
   const deletedBagId = sideTarget.dataset.filter;
   sideRoutes = sideRoutes.filter((x) => x.id !== deletedBagId);
   hiddenBagIds.delete(String(deletedBagId));
+  scrollOffBagIds.delete(String(deletedBagId));
+  chrome.storage.local.set({ scrollOffBagIds: Array.from(scrollOffBagIds) });
   chrome.storage.local.set({ sideRoutes: sideRoutes, hiddenBagIds: Array.from(hiddenBagIds) });
   paintSideRoutes();
 });
 
-
-if (0)  document.querySelector(".listwrap").addEventListener("scroll", function (e) {
-fillHolesInChatBars(20);
-});
-
-
-if (1) document.querySelector(".listwrap").addEventListener("scroll", function (e) {
+document.querySelector(".listwrap").addEventListener("scroll", function (e) {
+    if (scrollOffBagIds.has(String(filter))) return;   // selected bag has scroll loading off
     if (!isLastActionPhysical) return;
     if (isScrollFetching) return;
     if (isScrollFetching2) return;
     if (isScrollFetching3) return;
     if (isScrollFetching4) return;
-    //console.log ("explorer3.js ;  .listwrap scroll listener is entered, phy/1/2/3/4 is ",isLastActionPhysical, isScrollFetching,isScrollFetching2,isScrollFetching3,isScrollFetching4 );
+    console.log ("explorer3.js ;  .listwrap scroll listener is entered, phy/1/2/3/4 is ",isLastActionPhysical, isScrollFetching,isScrollFetching2,isScrollFetching3,isScrollFetching4 );
   const el = e.target;
   
   if (middleMode === "item") {
@@ -6179,8 +6198,8 @@ if (1) document.querySelector(".listwrap").addEventListener("scroll", function (
         // --- BREAK THE LOOP: Nudge scroll position up to ~85% ---
         // This drops the percentage below 95%, so it won't auto-trigger again 
         // until the user actively scrolls down further.
-         setTimeout(() => {
-         // el.scrollTop -=200;
+        setTimeout(() => {
+          el.scrollTop -=200;
           if (scrollFetchGuardDepth === 0) isScrollFetching = false;
         }, 0);
       }
@@ -6191,8 +6210,8 @@ if (1) document.querySelector(".listwrap").addEventListener("scroll", function (
         isScrollFetching = true;
         enforceSlidingWindow("up");
         
-       setTimeout(() => {
-        //  el.scrollTop += 150; // Nudge down slightly so it doesn't spam top triggers
+        setTimeout(() => {
+          el.scrollTop += 150; // Nudge down slightly so it doesn't spam top triggers
           if (scrollFetchGuardDepth === 0) isScrollFetching = false;
         }, 50);
       }

@@ -184,10 +184,13 @@ async function restoreUiState() {
         if (entry.value) expandedMessageNids.add(nid);
         else expandedMessageNids.delete(nid);
       }
-	if (entry.key === "rawSearch" && $("rawSearch")) {
-	  $("rawSearch").checked = entry.value === true;
-	  if (entry.value === true) ["searchAnd", "searchOr"].forEach((id) => { if ($(id)) $(id).checked = false; });
-	}
+      if (["rawSearch", "searchAnd", "searchOr"].includes(entry.key) && $(entry.key)) {
+        $(entry.key).checked = entry.value === true;
+      }
+    }
+    // An older save holds only RAW: keep And/Or off when RAW is on.
+    if ($("rawSearch") && $("rawSearch").checked) {
+      ["searchAnd", "searchOr"].forEach((id) => { if ($(id)) $(id).checked = false; });
     }
   } catch (error) {
     // The Explorer remains usable in memory-only mode if IndexedDB is blocked.
@@ -1966,8 +1969,31 @@ function findConvForNid(nid) {
   return null;
 }
 
+// Setting "goShowChatBar": navigation targets always get their chat info bar back.
+function unhideChatBar(nid) {
+  const box = $("goShowChatBar");
+  if (!box || !box.checked) return;
+  const ck = findConvForNid(nid);
+  if (!ck) return;
+  const row = $("titleView").querySelector('tr[data-id][data-ck="' + CSS.escape(ck) + '"]');
+  if (row) row.hidden = false;
+  revealChat(ck);
+}
+
+(function bindGoShowChatBar() {
+  const box = $("goShowChatBar");
+  if (!box) return;
+  box.addEventListener("change", function () {
+    chrome.storage.local.set({ goShowChatBar: box.checked });
+  });
+  chrome.storage.local.get({ goShowChatBar: false }).then(function (bag) {
+    box.checked = bag.goShowChatBar === true;
+  });
+})();
+
 function selectItemByNid(nid, scroll = false, scrollMode = "center") {
   if (!nid) return false;
+  if (scroll && scrollMode === "head") unhideChatBar(nid);   // Go buttons use "head"
   // A new selection from another navigation route supersedes a pending
   // debounced slider target. The slider's own callback sets the guard below.
   if (!existingTimeSliderNavigating) cancelPendingExistingTimeSliderNavigation();
@@ -5043,7 +5069,7 @@ function bindSearchRelation() {
   boxes.forEach(function (box) {
     box.addEventListener("change", function () {
       if (box.checked) boxes.forEach((other) => { if (other !== box) other.checked = false; });
-      if ($("rawSearch")) saveUiState("rawSearch", $("rawSearch").checked);
+      boxes.forEach((b) => saveUiState(b.id, b.checked));
       //seek($("q").value);
     });
   });
