@@ -607,7 +607,7 @@ function ancestorTermMatches_new(el, rawTerm) {
  
 
       
-      document.addEventListener("keydown",   (e) => {
+      window.addEventListener("keydown",   (e) => {
         if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
         if (!hit) return;
         platform = hit.id;
