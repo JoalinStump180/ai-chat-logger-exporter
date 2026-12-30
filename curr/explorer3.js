@@ -2451,10 +2451,11 @@ function seek(q) {
       const inBag = allowed.has(ck);
       const hiddenByBag = hiddenCks.has(ck);
       //row.hidden = hiddenByBag || !inBag;
-      row.hidden = !inBag;
+      //row.hidden = !inBag;
       const detail = titleBody.querySelector('tr.cmt-row[data-ck="' + CSS.escape(ck) + '"]');
-      if (row.hidden) {
-        if (detail) detail.hidden = true;
+      if (row.hidden) {					 
+//jcxn
+        if (detail) detail.hidden = false;
         return;
       }
       if (detail) {
